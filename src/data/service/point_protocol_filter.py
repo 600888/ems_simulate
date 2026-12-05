@@ -8,9 +8,8 @@ from src.web.log import log
 _IEC61850_PROTOCOLS = (ProtocolType.Iec61850Server, ProtocolType.Iec61850Client)
 
 
-def _looks_like_iec61850(item: dict) -> bool:
-    address = str(item.get("reg_addr") or "")
-    return bool(item.get("fc")) or ("/" in address and "." in address)
+def looks_like_iec61850(address: str, fc: str | None) -> bool:
+    return bool(fc) or ("/" in address and "." in address)
 
 
 def reject_foreign_protocol_points(
@@ -30,7 +29,7 @@ def reject_foreign_protocol_points(
     rejected = 0
 
     for item in items:
-        source_is_iec61850 = _looks_like_iec61850(item)
+        source_is_iec61850 = looks_like_iec61850(str(item.get("reg_addr") or ""), item.get("fc"))
         if source_is_iec61850 != target_is_iec61850:
             rejected += 1
             continue

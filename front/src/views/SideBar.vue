@@ -11,19 +11,10 @@
   >
     <el-scrollbar ref="scrollbarRef">
       <!-- 1. 头部徽标与主题切换 -->
-      <SideNavHeader :is-collapse="sidebarDisplayCollapsed" />
-
-      <RouterLink
-        class="sidebar-monitoring-link"
-        :class="{ 'is-collapsed': sidebarDisplayCollapsed }"
-        :to="{ name: 'monitoring-center' }"
-        :aria-label="t('monitoring.title')"
-        :title="sidebarDisplayCollapsed ? t('monitoring.title') : undefined"
-        @click="closeSidebarOverlay"
-      >
-        <el-icon><DataLine /></el-icon>
-        <span v-if="!sidebarDisplayCollapsed">{{ t("monitoring.title") }}</span>
-      </RouterLink>
+      <SideNavHeader
+        :is-collapse="sidebarDisplayCollapsed"
+        @open-monitoring="closeSidebarOverlay"
+      />
 
       <!-- 2. 操作按钮组 -->
       <SideNavActions
@@ -142,7 +133,7 @@ import {
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox, ElIcon } from "element-plus";
 import type { ElTree, ElScrollbar } from "element-plus";
-import { Right, Cpu, Folder, DataLine } from "@element-plus/icons-vue";
+import { Right, Cpu, Folder } from "@element-plus/icons-vue";
 
 import SideNavHeader from "@/components/layout/SideNavHeader.vue";
 import SideNavActions from "@/components/layout/SideNavActions.vue";
@@ -1144,34 +1135,6 @@ watch(refreshCounter, () => {
 </script>
 
 <style lang="scss" scoped>
-.sidebar-monitoring-link {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 38px;
-  margin: 0 16px 14px;
-  padding: 0 12px;
-  border-radius: 7px;
-  color: var(--text-primary);
-  font-weight: 600;
-  text-decoration: none;
-
-  .el-icon {
-    font-size: 18px;
-  }
-  &:hover {
-    background: var(--item-hover-bg);
-  }
-  &.router-link-active {
-    background: var(--item-active-bg);
-    color: var(--el-color-primary);
-  }
-  &.is-collapsed {
-    justify-content: center;
-    margin-inline: 8px;
-    padding-inline: 0;
-  }
-}
 /* 全局侧边栏基础样式 - 通过主题变量驱动 */
 .sidebar {
   position: relative;
@@ -1348,6 +1311,7 @@ watch(refreshCounter, () => {
 .sidebar-theme-light {
   --sb-bg-main: linear-gradient(180deg, #fdfdff 0%, #f5f7fa 100%);
   --sb-logo-bg: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+  --sb-monitoring-bg: #e5eef9;
   --sb-logo-shadow: rgba(79, 70, 229, 0.25);
   --sb-text-primary: #2d3748;
   --sb-text-secondary: #64748b;
@@ -1365,6 +1329,7 @@ watch(refreshCounter, () => {
 .sidebar-theme-dark {
   --sb-bg-main: linear-gradient(180deg, #293241 0%, #252e3d 100%);
   --sb-logo-bg: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  --sb-monitoring-bg: #2f4054;
   --sb-logo-shadow: rgba(37, 99, 235, 0.3);
   --sb-text-primary: #edf2f8;
   --sb-text-secondary: #aebcce;

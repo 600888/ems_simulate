@@ -505,6 +505,16 @@ class DNP3ClientHandler(ClientHandler):
                 }
         return {"quality": {}, "timestamp": {}}
 
+    def cached_monitoring_metadata(self, point: BasePoint) -> dict[str, Any] | None:
+        """Pick the newest cached update across the static and event object groups."""
+        if not self._client:
+            return None
+        index = _index_of(point)
+        samples = [self._client.read_point_metadata(index, group) for group in _READ_GROUPS(point.frame_type)]
+        return max(
+            (sample for sample in samples if sample is not None), key=lambda sample: sample["received_at"], default=None
+        )
+
     async def active_read_value_async(self, point: BasePoint) -> Any:
         """DNP3 主动读取单个测点：触发完整性轮询刷新缓存，等待响应后返回该 index 最新值。
 

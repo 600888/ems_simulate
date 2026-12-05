@@ -79,6 +79,7 @@ class DbController:
             self._migrate_channel_point_table_mode_schema()
             self._migrate_channel_change_tracking_schema()
             self._migrate_dnp3_point_config_schema()
+            self._migrate_monitoring_schema()
             self._migrate_iec104_command_mode_schema()
             self._migrate_goose_schema()
             self._migrate_channel_security_schema()
@@ -165,6 +166,7 @@ class DbController:
             self._migrate_channel_point_table_mode_schema()
             self._migrate_channel_change_tracking_schema()
             self._migrate_dnp3_point_config_schema()
+            self._migrate_monitoring_schema()
             self._migrate_iec104_command_mode_schema()
             self._migrate_goose_schema()
             self._migrate_channel_security_schema()
@@ -256,6 +258,31 @@ class DbController:
             with engine.begin() as conn:
                 conn.execute(
                     text("ALTER TABLE channel ADD COLUMN dlt698_point_mode VARCHAR(16) NOT NULL DEFAULT 'import'")
+                )
+
+    def _migrate_monitoring_schema(self) -> None:
+        """Add DL/T 698 references without replacing existing board entries."""
+        from sqlalchemy import inspect
+
+        with self.engine.begin() as conn:
+            inspector = inspect(conn)
+            sqlite = conn.dialect.name == "sqlite"
+            if not any(column["name"] == "dlt698_id" for column in inspector.get_columns("monitoring_entry")):
+                reference = " REFERENCES dlt698_point(id) ON DELETE SET NULL" if sqlite else ""
+                conn.exec_driver_sql(f"ALTER TABLE monitoring_entry ADD COLUMN dlt698_id INTEGER{reference}")
+            if not any(
+                index["unique"] and index["column_names"] == ["dlt698_id"]
+                for index in inspector.get_indexes("monitoring_entry")
+            ):
+                conn.exec_driver_sql(
+                    "CREATE UNIQUE INDEX ix_monitoring_entry_dlt698_id ON monitoring_entry (dlt698_id)"
+                )
+            if not sqlite and not any(
+                key["constrained_columns"] == ["dlt698_id"] for key in inspector.get_foreign_keys("monitoring_entry")
+            ):
+                conn.exec_driver_sql(
+                    "ALTER TABLE monitoring_entry ADD CONSTRAINT fk_monitoring_entry_dlt698 "
+                    "FOREIGN KEY (dlt698_id) REFERENCES dlt698_point(id) ON DELETE SET NULL"
                 )
 
     def _migrate_iec104_command_mode_schema(self) -> None:

@@ -28,6 +28,11 @@ body {
   --el-border-radius-round: 24px;
 }
 
+/* 复选框使用独立圆角，避免继承通用控件圆角。 */
+.el-checkbox__input {
+  --el-checkbox-border-radius: 2px;
+}
+
 /* 统一输入框与选择器圆角 */
 .el-input__wrapper,
 .el-select__wrapper,

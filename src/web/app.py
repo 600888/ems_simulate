@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src import __version__
+from src.device.core.monitoring_trends import MonitoringTrendHistory
 from src.proto.iec61850.core.exceptions import Iec61850Error
 from src.tools.subnet_scan import SubnetScanner
 from src.web.api.channel import channel_router
@@ -69,6 +70,7 @@ async def lifespan(application: FastAPI):
     """托管后台初始化，并在应用退出时统一释放资源。"""
     application.state.initialized = False
     application.state.initialization_error = None
+    application.state.monitoring_trends = MonitoringTrendHistory()
     init_task = asyncio.create_task(
         _background_init(application),
         name="backend-initialization",
@@ -278,6 +280,7 @@ async def _background_init(application: FastAPI):
 
         # 2. 初始化 GOOSE 管理器
         application.state.goose_manager = await _init_goose_manager()
+        application.state.monitoring_trends.start(device_controller)
 
         # 3. 标记初始化完成
         application.state.initialized = True
@@ -295,6 +298,9 @@ async def _background_init(application: FastAPI):
 
 async def _shutdown_application(application: FastAPI) -> None:
     """按依赖顺序关闭网络资源、设备资源和数据库连接池。"""
+    monitoring_trends = getattr(application.state, "monitoring_trends", None)
+    if monitoring_trends is not None:
+        await monitoring_trends.close()
     copy_tasks = getattr(application.state, "device_copy_tasks", None)
     if copy_tasks is not None:
         await copy_tasks.close()

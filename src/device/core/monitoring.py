@@ -3,15 +3,32 @@
 import asyncio
 from collections import defaultdict
 from datetime import UTC, datetime
+from decimal import Decimal
 from math import isfinite
 
-from src.data.model import MonitoringEntry, OpcUaPoint, PointYc, PointYx
+from src.data.model import Dlt698Point, MonitoringEntry, OpcUaPoint, PointYc, PointYx
+from src.data.model.monitoring_entry import MonitoringIec61850Point
+from src.data.service.monitoring_iec61850 import model_points, point_key
 from src.data.service.monitoring_service import entry_data, source_point
+from src.device.protocol.dlt698_handler import Dlt698Handler
+from src.device.protocol.dnp3_handler import DNP3ClientHandler
 from src.device.protocol.iec104_handler import IEC104ClientHandler
+from src.device.protocol.iec61850_handler import IEC61850ServerHandler
 from src.device.protocol.opcua_handler import OpcUaClientHandler, OpcUaServerHandler
 from src.enums.modbus_def import ProtocolType
 from src.enums.point_data import Yc
 from src.log import log
+from src.proto.dlt698.point_state import SCALAR_TYPES
+
+_CACHED_CLIENT_PROTOCOLS = {
+    ProtocolType.ModbusTcpClient,
+    ProtocolType.ModbusRtuClient,
+    ProtocolType.Dlt645Client,
+    ProtocolType.Iec101Client,
+    ProtocolType.Iec61850Client,
+    ProtocolType.Dnp3Client,
+}
+_IEC_QUALITY_PROTOCOLS = {ProtocolType.Iec104Server, ProtocolType.Iec101Server, ProtocolType.Iec101Client}
 
 
 def _snapshot(entry, status, value=None, sampled_at=None, quality=None) -> dict:
@@ -69,15 +86,66 @@ def _generic_value(device, point, entry, observed_at, periodic_points, timeout) 
     sampled_at = point.last_sample_at
     if point in periodic_points and sampled_at and (observed_at - sampled_at).total_seconds() > timeout:
         return _snapshot(entry, "stale", sampled_at=sampled_at)
-    quality = point.iec_quality_value if device.protocol_type is ProtocolType.Iec104Server else None
-    if point.is_valid is False or quality:
+    quality = point.iec_quality_value if device.protocol_type in _IEC_QUALITY_PROTOCOLS else None
+    bad_quality = bool(quality)
+    metadata = handler.cached_monitoring_metadata(point) if isinstance(handler, DNP3ClientHandler) else None
+    if metadata:
+        sampled_at = datetime.fromtimestamp(metadata["received_at"], UTC)
+        quality = metadata.get("flags")
+        if metadata.get("stale"):
+            return _snapshot(entry, "stale", sampled_at=sampled_at, quality=quality)
+        bad_quality = metadata.get("valid") is False or bool(metadata.get("quality", {}).get("communication_lost"))
+    if point.is_valid is False or bad_quality:
         return _snapshot(entry, "bad_quality", sampled_at=sampled_at, quality=quality)
-    if sampled_at is None and device.protocol_type in (ProtocolType.ModbusTcpClient, ProtocolType.ModbusRtuClient):
+    if sampled_at is None and device.protocol_type in _CACHED_CLIENT_PROTOCOLS:
         return _snapshot(entry, "pending")
     value = point.real_value if isinstance(point, Yc) else point.value
     if not _primitive(value):
         return _snapshot(entry, "pending", sampled_at=sampled_at, quality=quality)
     return _snapshot(entry, "normal", value, sampled_at, quality)
+
+
+def _dlt698_value(handler, definition: Dlt698Point, entry: dict, running: bool) -> dict:
+    runtime = handler.runtime if isinstance(handler, Dlt698Handler) else None
+    if runtime is None:
+        return _snapshot(entry, "pending" if running else "offline")
+
+    with runtime.value_lock:
+        configured = runtime.definitions.get(definition.code)
+        expected = definition.definition
+        if configured is None or any(configured[key] != expected[key] for key in ("oad", "data_type", "scaler")):
+            return _snapshot(entry, "pending" if running else "offline")
+        sample = runtime.snapshots.get(definition.code, {})
+        sampled_at = sample.get("last_good_at")
+        if not running:
+            return _snapshot(entry, "offline", sampled_at=sampled_at)
+        result = sample.get("result", {})
+        status = result.get("kind")
+        if status in ("dar", "validation_error"):
+            return _snapshot(
+                entry, "bad_quality", sampled_at=sampled_at, quality=result.get("dar", result.get("message"))
+            )
+        if status == "transport_error":
+            return _snapshot(entry, "unavailable", sampled_at=sampled_at, quality=result.get("message"))
+        data = sample.get("last_good")
+        if data is None and runtime.config.role == "server":
+            data = configured["initial_value"]
+
+    if data is None:
+        return _snapshot(entry, "pending")
+    if data["type"] != expected["data_type"]:
+        return _snapshot(entry, "bad_quality", sampled_at=sampled_at)
+    value = data["value"]
+    if data["type"] in SCALAR_TYPES:
+        value = float(Decimal(value).scaleb(expected["scaler"]))
+    elif data["type"] in ("Int64", "UInt64"):
+        # Leave 64-bit engineering values exact when the browser decodes the snapshot.
+        value = format(Decimal(value).scaleb(expected["scaler"]), "f")
+    elif data["type"] == "Enum":
+        value = int(value)
+    if not _primitive(value):
+        return _snapshot(entry, "bad_quality", sampled_at=sampled_at)
+    return _snapshot(entry, "normal", value, sampled_at)
 
 
 async def _opcua_value(handler, definition: OpcUaPoint, entry: dict, read_slots: asyncio.Semaphore) -> dict:
@@ -113,6 +181,8 @@ async def _read_channel(controller, channel_id, rows, observed_at, read_slots) -
         if device is None:
             return [_snapshot(entry, "offline") for entry, _ in rows]
         running = device.is_protocol_running()
+        if isinstance(rows[0][1], Dlt698Point):
+            return [_dlt698_value(device.protocol_handler, definition, entry, running) for entry, definition in rows]
         if isinstance(rows[0][1], OpcUaPoint):
             if not running:
                 return [_snapshot(entry, "offline") for entry, _ in rows]
@@ -126,10 +196,19 @@ async def _read_channel(controller, channel_id, rows, observed_at, read_slots) -
             )
 
         index = _point_index(device, rows)
+        iec61850 = model_points(device)
         periodic_points, timeout = _sampling_policy(device) if running else (set(), 0)
         result = []
         for entry, definition in rows:
-            point = index.get((definition.frame_type, definition.rtu_addr, definition.code))
+            if isinstance(definition, MonitoringIec61850Point):
+                point = iec61850.get(definition.point_id)
+                if point is None and getattr(device, "iec61850_model_loaded", False):
+                    result.append(_snapshot({**entry, "available": False}, "missing"))
+                    continue
+            else:
+                point = iec61850.get(point_key(definition.reg_addr, definition.fc)) if iec61850 else None
+                if point is None:
+                    point = index.get((definition.frame_type, definition.rtu_addr, definition.code))
             if not running:
                 handler = device.protocol_handler
                 last_sample = point.last_sample_at if point else None
@@ -139,6 +218,10 @@ async def _read_channel(controller, channel_id, rows, observed_at, read_slots) -
                 result.append(_snapshot(entry, "offline", sampled_at=last_sample))
             elif point is None:
                 result.append(_snapshot(entry, "pending"))
+            elif iec61850 and isinstance(device.protocol_handler, IEC61850ServerHandler):
+                value = device.protocol_handler.read_value(point)
+                status = "normal" if _primitive(value) else "pending"
+                result.append(_snapshot(entry, status, value if status == "normal" else None, point.last_sample_at))
             else:
                 result.append(_generic_value(device, point, entry, observed_at, periodic_points, timeout))
         return result

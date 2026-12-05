@@ -3,7 +3,10 @@ import { computed, onDeactivated, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
+  CircleCheck,
+  Clock,
   DataLine,
+  Delete,
   Plus,
   Remove,
   Search,
@@ -11,6 +14,7 @@ import {
   StarFilled,
   VideoPause,
   VideoPlay,
+  Warning,
 } from "@element-plus/icons-vue";
 import {
   removeMonitoringEntry,
@@ -23,7 +27,8 @@ import { getApiErrorMessage } from "@/api/http";
 import MonitoringPointPicker from "@/components/monitoring/MonitoringPointPicker.vue";
 import MonitoringTrend from "@/components/monitoring/MonitoringTrend.vue";
 import { useMonitoringBoard } from "@/composables/useMonitoringBoard";
-import { formatBeijingDateTime } from "@/utils/beijingTime";
+import { effectiveViewportWidth } from "@/composables/useAppSettings";
+import { formatBeijingDateTime, formatBeijingTime } from "@/utils/beijingTime";
 
 const { t, locale } = useI18n();
 const {
@@ -37,13 +42,16 @@ const {
   paused,
   togglePause,
   loadEntries,
+  clearEntries,
 } = useMonitoringBoard();
 const picker = ref(false);
 const search = ref("");
 const deviceFilter = ref("");
-const onlyAbnormal = ref(false);
+type StatusFilter = "all" | "normal" | "pending" | "abnormal";
+const statusFilter = ref<StatusFilter>("all");
 const page = ref(1);
 const updating = ref(new Set<number>());
+const clearing = ref(false);
 const newPoints = ref(new Set<number>());
 const pageSize = 8;
 let highlightTimer: ReturnType<typeof setTimeout> | undefined;
@@ -76,17 +84,48 @@ const rows = computed(() =>
 
 const isAbnormal = (status: MonitorStatus) =>
   status !== "normal" && status !== "pending";
-const abnormalCount = computed(
-  () => rows.value.filter((point) => isAbnormal(point.status)).length,
-);
 const pinned = computed(() => rows.value.filter((point) => point.pinned));
 const deviceKey = (point: MonitorEntry) =>
   point.channel_id?.toString() ?? `missing:${point.device_name}`;
 const devices = computed(() => [
   ...new Map(rows.value.map((point) => [deviceKey(point), point.device_name])),
 ]);
+const metrics = computed(() => {
+  const counts = { normal: 0, pending: 0, abnormal: 0 };
+  for (const point of rows.value) {
+    const status = point.status;
+    counts[status === "normal" || status === "pending" ? status : "abnormal"]++;
+  }
+  return [
+    {
+      filter: "all",
+      label: t("monitoring.all"),
+      value: rows.value.length,
+      icon: DataLine,
+    },
+    {
+      filter: "normal",
+      label: t("monitoring.state.normal"),
+      value: counts.normal,
+      icon: CircleCheck,
+    },
+    {
+      filter: "pending",
+      label: t("monitoring.state.pending"),
+      value: counts.pending,
+      icon: Clock,
+    },
+    {
+      filter: "abnormal",
+      label: t("monitoring.abnormal"),
+      value: counts.abnormal,
+      icon: Warning,
+    },
+  ] as const;
+});
 const filtered = computed(() => {
   const query = search.value.trim().toLocaleLowerCase();
+  const status = statusFilter.value;
   return rows.value.filter(
     (point) =>
       (!query ||
@@ -94,7 +133,10 @@ const filtered = computed(() => {
           value.toLocaleLowerCase().includes(query),
         )) &&
       (!deviceFilter.value || deviceKey(point) === deviceFilter.value) &&
-      (!onlyAbnormal.value || isAbnormal(point.status)),
+      (status === "all" ||
+        (status === "abnormal"
+          ? isAbnormal(point.status)
+          : point.status === status)),
   );
 });
 const startIndex = computed(() => (page.value - 1) * pageSize);
@@ -102,7 +144,7 @@ const visibleRows = computed(() =>
   filtered.value.slice(startIndex.value, startIndex.value + pageSize),
 );
 
-watch([search, deviceFilter, onlyAbnormal], () => {
+watch([search, deviceFilter, statusFilter], () => {
   page.value = 1;
 });
 watch(
@@ -119,32 +161,10 @@ watch(devices, (options) => {
     deviceFilter.value = "";
 });
 
-const clock = computed(
-  () =>
-    new Intl.DateTimeFormat(locale.value, {
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hourCycle: "h23",
-    }),
-);
-function timeLabel(value: string | null | undefined) {
-  const parsed = Date.parse(value ?? "");
-  return Number.isFinite(parsed) ? clock.value.format(parsed) : "—";
-}
-
 function displayValue(value: BoardRow["value"]) {
   if (typeof value === "boolean")
     return t(value ? "monitoring.trueValue" : "monitoring.falseValue");
   return value ?? "—";
-}
-
-function statusType(status: MonitorStatus) {
-  if (status === "normal") return "success";
-  if (status === "pending") return "info";
-  return status === "bad_quality" || status === "missing"
-    ? "danger"
-    : "warning";
 }
 
 async function handleAdded(ids: number[]) {
@@ -154,7 +174,7 @@ async function handleAdded(ids: number[]) {
   if (ids.length) {
     search.value = "";
     deviceFilter.value = "";
-    onlyAbnormal.value = false;
+    statusFilter.value = "all";
     page.value = 1;
     ElMessage.success(t("monitoring.addedCount", { count: ids.length }));
     // Retain the ordering after the highlight fades so visible rows do not jump.
@@ -170,6 +190,39 @@ async function handleAdded(ids: number[]) {
 
 const showHighlight = ref(false);
 
+async function handleClear() {
+  if (clearing.value || updating.value.size || !entries.value.length) return;
+  clearing.value = true;
+  try {
+    try {
+      await ElMessageBox.confirm(
+        t("monitoring.clearPrompt"),
+        t("monitoring.clear"),
+        {
+          confirmButtonText: t("common.confirmClear"),
+          cancelButtonText: t("common.cancel"),
+          type: "warning",
+        },
+      );
+    } catch {
+      return;
+    }
+    const count = await clearEntries();
+    clearTimeout(highlightTimer);
+    newPoints.value.clear();
+    showHighlight.value = false;
+    search.value = "";
+    deviceFilter.value = "";
+    statusFilter.value = "all";
+    page.value = 1;
+    ElMessage.success(t("monitoring.cleared", { count }));
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error));
+  } finally {
+    clearing.value = false;
+  }
+}
+
 function entryRowClass({ row }: { row: BoardRow }) {
   return showHighlight.value && newPoints.value.has(row.id)
     ? "monitoring-row-new"
@@ -177,7 +230,7 @@ function entryRowClass({ row }: { row: BoardRow }) {
 }
 
 async function rowAction(action: "pin" | "remove", point: BoardRow) {
-  if (updating.value.has(point.id)) return;
+  if (clearing.value || updating.value.has(point.id)) return;
   updating.value.add(point.id);
   try {
     if (action === "remove") {
@@ -209,54 +262,61 @@ onUnmounted(() => clearTimeout(highlightTimer));
 </script>
 
 <template>
-  <main class="monitoring-center">
+  <div class="monitoring-center">
     <header class="monitoring-center__header">
       <div>
         <h1>{{ t("monitoring.title") }}</h1>
-        <p>
-          {{
-            rows.length
-              ? t("monitoring.summary", {
-                  points: rows.length,
-                  devices: devices.length,
-                })
-              : t("monitoring.intro")
-          }}
+        <p v-if="!rows.length" class="monitoring-center__intro">
+          {{ t("monitoring.intro") }}
         </p>
+        <div v-else class="monitoring-center__refresh">
+          <span
+            class="monitoring-center__live"
+            :class="{ 'is-live': !paused && !refreshError && lastRefresh }"
+            role="status"
+          >
+            <i aria-hidden="true" />
+            {{
+              t(
+                paused
+                  ? "monitoring.paused"
+                  : refreshError || !lastRefresh
+                    ? "monitoring.waiting"
+                    : "monitoring.live",
+              )
+            }}
+          </span>
+          <time v-if="lastRefresh" :datetime="lastRefresh">
+            {{
+              t("monitoring.lastRefresh", {
+                time: formatBeijingTime(lastRefresh),
+              })
+            }}
+          </time>
+        </div>
       </div>
       <div v-if="rows.length" class="monitoring-center__actions">
-        <span
-          class="monitoring-center__live"
-          :class="{ 'is-live': !paused && !refreshError && lastRefresh }"
-          role="status"
-        >
-          <span class="monitoring-center__dot" aria-hidden="true" />
-          {{
-            t(
-              paused
-                ? "monitoring.paused"
-                : refreshError || !lastRefresh
-                  ? "monitoring.waiting"
-                  : "monitoring.live",
-            )
-          }}
-          <time
-            v-if="lastRefresh"
-            :datetime="lastRefresh"
-            :title="
-              t('monitoring.lastRefresh', { time: timeLabel(lastRefresh) })
-            "
-            >{{ timeLabel(lastRefresh) }}</time
-          >
-        </span>
         <el-button
           :icon="paused ? VideoPlay : VideoPause"
           @click="togglePause"
           >{{ t(paused ? "monitoring.resume" : "monitoring.pause") }}</el-button
         >
-        <el-button type="primary" :icon="Plus" @click="picker = true">{{
-          t("monitoring.add")
-        }}</el-button>
+        <el-button
+          type="primary"
+          :icon="Plus"
+          :disabled="clearing"
+          @click="picker = true"
+          >{{ t("monitoring.add") }}</el-button
+        >
+        <el-button
+          type="danger"
+          plain
+          :icon="Delete"
+          :loading="clearing"
+          :disabled="updating.size > 0"
+          @click="handleClear"
+          >{{ t("monitoring.clear") }}</el-button
+        >
       </div>
     </header>
 
@@ -289,6 +349,35 @@ onUnmounted(() => clearTimeout(highlightTimer));
     </div>
 
     <template v-else>
+      <div
+        class="monitoring-center__metrics"
+        role="group"
+        :aria-label="t('monitoring.status')"
+      >
+        <button
+          v-for="metric in metrics"
+          :key="metric.filter"
+          type="button"
+          class="monitoring-center__metric"
+          :data-tone="metric.filter"
+          :aria-pressed="statusFilter === metric.filter"
+          @click="statusFilter = metric.filter"
+        >
+          <span class="monitoring-center__metric-icon"
+            ><el-icon><component :is="metric.icon" /></el-icon
+          ></span>
+          <span class="monitoring-center__metric-copy">
+            <span>{{ metric.label }}</span>
+            <span class="monitoring-center__metric-value">
+              <strong>{{ metric.value }}</strong>
+              <small v-if="metric.filter === 'all'">{{
+                t("monitoring.coveredDevices", { count: devices.length })
+              }}</small>
+            </span>
+          </span>
+        </button>
+      </div>
+
       <section
         v-if="pinned.length"
         class="monitoring-center__highlights"
@@ -296,9 +385,12 @@ onUnmounted(() => clearTimeout(highlightTimer));
       >
         <div class="monitoring-center__section-heading">
           <h2 id="monitoring-key-points">{{ t("monitoring.highlight") }}</h2>
-          <small v-if="pinned.some((point) => point.kind === 'analog')">{{
-            t("monitoring.trendWindow")
-          }}</small>
+          <small
+            v-if="pinned.some((point) => point.kind === 'analog')"
+            class="monitoring-center__trend-label"
+          >
+            <el-icon><Clock /></el-icon>{{ t("monitoring.trendWindow") }}
+          </small>
         </div>
         <div class="monitoring-center__cards">
           <article
@@ -307,17 +399,40 @@ onUnmounted(() => clearTimeout(highlightTimer));
             class="monitoring-center__card"
           >
             <div class="monitoring-center__card-header">
-              <span class="monitoring-center__point-icon"
-                ><el-icon><DataLine /></el-icon
-              ></span>
-              <h3 :title="point.name">{{ point.name }}</h3>
-              <el-icon
-                class="monitoring-center__pin"
-                :title="t('monitoring.highlight')"
-                ><StarFilled
-              /></el-icon>
+              <div class="monitoring-center__card-title">
+                <div class="monitoring-center__card-name">
+                  <h3 :title="point.name">{{ point.name }}</h3>
+                  <el-button
+                    class="monitoring-center__card-unpin"
+                    type="primary"
+                    text
+                    size="small"
+                    :icon="StarFilled"
+                    :title="t('monitoring.unpin')"
+                    :aria-label="t('monitoring.unpin')"
+                    :disabled="clearing || updating.has(point.id)"
+                    @click="rowAction('pin', point)"
+                  />
+                </div>
+                <small :title="point.device_name">{{
+                  point.device_name
+                }}</small>
+              </div>
+              <span
+                class="monitoring-center__status"
+                :data-tone="
+                  isAbnormal(point.status) ? 'abnormal' : point.status
+                "
+              >
+                <i aria-hidden="true" />{{
+                  t(`monitoring.state.${point.status}`)
+                }}
+              </span>
             </div>
-            <div class="monitoring-center__card-body">
+            <div
+              class="monitoring-center__card-content"
+              :class="{ 'has-trend': point.kind === 'analog' }"
+            >
               <div class="monitoring-center__reading">
                 <div class="monitoring-center__reading-value">
                   <strong :title="String(displayValue(point.value))">{{
@@ -325,17 +440,12 @@ onUnmounted(() => clearTimeout(highlightTimer));
                   }}</strong>
                   <small v-if="point.unit">{{ point.unit }}</small>
                 </div>
-                <small :title="point.device_name">{{
-                  point.device_name
-                }}</small>
               </div>
               <MonitoringTrend
-                v-if="point.kind === 'analog' && point.status === 'normal'"
+                v-if="point.kind === 'analog'"
                 :samples="trends[point.id] ?? []"
+                :unit="point.unit"
               />
-              <el-tag v-else :type="statusType(point.status)" size="small">{{
-                t(`monitoring.state.${point.status}`)
-              }}</el-tag>
             </div>
           </article>
         </div>
@@ -350,26 +460,17 @@ onUnmounted(() => clearTimeout(highlightTimer));
             <h2 id="monitoring-points-title">
               {{ t("monitoring.pointTable") }}
             </h2>
-            <div
-              class="monitoring-center__tabs"
-              role="group"
-              :aria-label="t('monitoring.status')"
+            <el-tag
+              v-if="statusFilter !== 'all'"
+              effect="plain"
+              size="small"
+              closable
+              @close="statusFilter = 'all'"
             >
-              <button
-                type="button"
-                :aria-pressed="!onlyAbnormal"
-                @click="onlyAbnormal = false"
-              >
-                {{ t("monitoring.all", { count: rows.length }) }}
-              </button>
-              <button
-                type="button"
-                :aria-pressed="onlyAbnormal"
-                @click="onlyAbnormal = true"
-              >
-                {{ t("monitoring.abnormal", { count: abnormalCount }) }}
-              </button>
-            </div>
+              {{
+                metrics.find((metric) => metric.filter === statusFilter)?.label
+              }}
+            </el-tag>
           </div>
           <div class="monitoring-center__filters">
             <el-select
@@ -399,7 +500,6 @@ onUnmounted(() => clearTimeout(highlightTimer));
           :data="visibleRows"
           row-key="id"
           :empty-text="t('monitoring.noMatches')"
-          stripe
           :row-class-name="entryRowClass"
         >
           <el-table-column :label="t('monitoring.point')" min-width="175">
@@ -450,14 +550,16 @@ onUnmounted(() => clearTimeout(highlightTimer));
             <template #default="{ row }">{{ row.unit || "—" }}</template>
           </el-table-column>
           <el-table-column :label="t('monitoring.status')" min-width="108">
-            <template #default="{ row }"
-              ><el-tag
-                :type="statusType(row.status)"
-                size="small"
+            <template #default="{ row }">
+              <span
+                class="monitoring-center__status"
+                :data-tone="isAbnormal(row.status) ? 'abnormal' : row.status"
                 :title="row.quality == null ? undefined : String(row.quality)"
-                >{{ t(`monitoring.state.${row.status}`) }}</el-tag
-              ></template
-            >
+                ><i aria-hidden="true" />{{
+                  t(`monitoring.state.${row.status}`)
+                }}</span
+              >
+            </template>
           </el-table-column>
           <el-table-column :label="t('monitoring.lastSample')" min-width="166">
             <template #default="{ row }"
@@ -471,7 +573,7 @@ onUnmounted(() => clearTimeout(highlightTimer));
           <el-table-column
             :label="t('monitoring.actions')"
             :width="locale === 'zh-CN' ? 214 : 270"
-            fixed="right"
+            :fixed="effectiveViewportWidth >= 900 ? 'right' : false"
           >
             <template #default="{ row }">
               <div class="monitoring-center__row-actions">
@@ -479,7 +581,7 @@ onUnmounted(() => clearTimeout(highlightTimer));
                   :type="row.pinned ? 'success' : 'primary'"
                   size="small"
                   :icon="row.pinned ? StarFilled : Star"
-                  :disabled="updating.has(row.id)"
+                  :disabled="clearing || updating.has(row.id)"
                   @click="rowAction('pin', row)"
                 >
                   {{ t(row.pinned ? "monitoring.unpin" : "monitoring.pin") }}
@@ -488,7 +590,7 @@ onUnmounted(() => clearTimeout(highlightTimer));
                   type="danger"
                   size="small"
                   :icon="Remove"
-                  :disabled="updating.has(row.id)"
+                  :disabled="clearing || updating.has(row.id)"
                   @click="rowAction('remove', row)"
                 >
                   {{ t("monitoring.remove") }}
@@ -523,7 +625,7 @@ onUnmounted(() => clearTimeout(highlightTimer));
       @close="picker = false"
       @added="handleAdded"
     />
-  </main>
+  </div>
 </template>
 
 <style scoped>
@@ -531,15 +633,15 @@ onUnmounted(() => clearTimeout(highlightTimer));
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 19px;
-  padding: 23px clamp(12px, 2vw, 28px) 25px;
-  color: var(--text-primary);
+  gap: 22px;
   min-width: 0;
+  width: 100%;
+  padding: 27px clamp(16px, 2.6vw, 36px) 25px;
+  background: var(--bg-main);
+  color: var(--text-primary);
+  container-type: inline-size;
 }
-.monitoring-center h2 {
-  font-size: 17px;
-  margin: 0;
-}
+
 .monitoring-center__header,
 .monitoring-center__section-heading,
 .monitoring-center__toolbar,
@@ -547,255 +649,468 @@ onUnmounted(() => clearTimeout(highlightTimer));
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
   flex-wrap: wrap;
+  gap: 12px;
 }
+
 .monitoring-center__header h1 {
   margin: 0;
-  font-size: 29px;
-  line-height: 1.35;
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.25;
 }
-.monitoring-center__header p {
-  margin: 5px 0 0;
+
+.monitoring-center__intro,
+.monitoring-center__refresh {
+  margin: 8px 0 0;
   color: var(--text-secondary);
-  font-size: 14px;
+  font-size: 13px;
 }
+
+.monitoring-center__refresh,
 .monitoring-center__actions,
 .monitoring-center__live,
 .monitoring-center__table-title,
 .monitoring-center__point-title {
   display: flex;
   align-items: center;
-  gap: 8px;
   flex-wrap: wrap;
+  gap: 8px;
 }
-.monitoring-center__actions .el-button + .el-button {
-  margin-left: 0;
+
+.monitoring-center__live,
+.monitoring-center__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 4px 8px;
+  border-radius: 5px;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
 }
+
 .monitoring-center__live {
+  background: var(--bg-muted);
   color: var(--text-secondary);
-  font-size: 13px;
 }
+
 .monitoring-center__live.is-live {
+  background: var(--status-normal-bg);
   color: var(--status-text-normal);
 }
-.monitoring-center__dot {
-  width: 7px;
-  height: 7px;
+
+.monitoring-center__live i,
+.monitoring-center__status i {
+  width: 6px;
+  height: 6px;
+  flex: none;
   border-radius: 50%;
   background: currentColor;
 }
-.monitoring-center__live time {
-  color: var(--text-secondary);
+
+.monitoring-center__refresh time {
   font-variant-numeric: tabular-nums;
-  margin-right: 5px;
 }
+
+.monitoring-center__actions .el-button + .el-button {
+  margin-left: 0;
+}
+
+.monitoring-center__metrics,
 .monitoring-center__empty,
 .monitoring-center__card,
 .monitoring-center__table {
   background: var(--panel-bg);
   border: 1px solid var(--border-color);
-  border-radius: 10px;
+  border-radius: 11px;
 }
+
+.monitoring-center__metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  overflow: hidden;
+  background: var(--border-color);
+  gap: 1px;
+}
+
+.monitoring-center__metric,
+.monitoring-center__status {
+  --tone-color: var(--status-text-info);
+  --tone-bg: var(--status-info-bg);
+}
+
+[data-tone="normal"] {
+  --tone-color: var(--status-text-normal);
+  --tone-bg: var(--status-normal-bg);
+}
+
+[data-tone="pending"] {
+  --tone-color: var(--text-secondary);
+  --tone-bg: var(--bg-muted);
+}
+
+[data-tone="abnormal"] {
+  --tone-color: var(--status-text-error);
+  --tone-bg: var(--status-error-bg);
+}
+
+.monitoring-center__metric {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 12px;
+  min-width: 0;
+  min-height: 76px;
+  padding: 11px 15px;
+  border: 0;
+  box-shadow: inset 0 -3px transparent;
+  background: var(--panel-bg);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.monitoring-center__metric:hover,
+.monitoring-center__metric[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--tone-bg) 56%, var(--panel-bg));
+}
+
+.monitoring-center__metric[aria-pressed="true"] {
+  box-shadow: inset 0 -3px var(--tone-color);
+}
+
+.monitoring-center__metric:focus-visible {
+  outline: 2px solid var(--tone-color);
+  outline-offset: -4px;
+}
+
+.monitoring-center__metric-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--tone-bg);
+  color: var(--tone-color);
+  font-size: 17px;
+}
+
+.monitoring-center__metric-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.monitoring-center__metric-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 7px;
+}
+
+.monitoring-center__metric-value strong {
+  color: var(--text-primary);
+  font-size: 25px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.monitoring-center__metric-value small {
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.monitoring-center__notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 8px 12px;
+  background: var(--el-color-warning-light-9);
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+}
+
 .monitoring-center__empty {
   flex: 1;
   min-height: 315px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 13px;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 12px;
   padding: 20px;
   text-align: center;
 }
+
 .monitoring-center__empty-icon {
-  width: 65px;
-  height: 65px;
   display: grid;
   place-items: center;
+  width: 60px;
+  height: 60px;
   border-radius: 16px;
-  font-size: 31px;
-  color: var(--el-color-primary);
   background: var(--item-active-bg);
+  color: var(--status-text-info);
+  font-size: 29px;
 }
+
+.monitoring-center h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+}
+
 .monitoring-center__empty h2 {
   font-size: 22px;
 }
+
 .monitoring-center__empty p {
-  margin: -5px 0 3px;
+  margin: 0 0 4px;
   color: var(--text-secondary);
 }
-.monitoring-center__notice {
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  padding: 7px 12px;
-  font-size: 13px;
-}
-.monitoring-center__notice .el-button {
-  margin-left: 8px;
-}
+
 .monitoring-center__section-heading {
-  margin-bottom: 10px;
+  margin-bottom: 11px;
 }
-.monitoring-center__section-heading small,
-.monitoring-center__reading small {
+
+.monitoring-center__trend-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--text-secondary);
+  font-size: 12px;
 }
+
 .monitoring-center__cards {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 13px;
+  gap: 12px;
 }
+
 .monitoring-center__card {
-  min-width: 0;
-  padding: 13px 15px;
-  min-height: 126px;
-  --monitor-accent: var(--el-color-primary);
-}
-.monitoring-center__card:nth-child(3n + 2) {
-  --monitor-accent: var(--status-text-normal);
-}
-.monitoring-center__card:nth-child(3n + 3) {
-  --monitor-accent: var(--el-color-primary-dark-2);
-}
-.monitoring-center__card-header,
-.monitoring-center__card-body,
-.monitoring-center__reading-value {
   display: flex;
+  flex-direction: column;
+  gap: 11px;
+  min-width: 0;
+  min-height: 146px;
+  padding: 14px 15px 10px;
+  color: var(--el-color-primary);
+}
+
+.monitoring-center__card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
   gap: 8px;
+}
+
+.monitoring-center__card-title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.monitoring-center__card-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.monitoring-center__card-unpin {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.monitoring-center__card-title h3,
+.monitoring-center__card-title small,
+.monitoring-center__reading strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.monitoring-center__card-title h3 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.monitoring-center__card-title small {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.monitoring-center__card-content {
+  display: grid;
+  flex: 1;
   align-items: center;
   min-width: 0;
 }
-.monitoring-center__card-header h3,
-.monitoring-center__reading small,
+
+.monitoring-center__card-content.has-trend {
+  grid-template-columns: min(32%, 112px) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.monitoring-center__card-content.has-trend .monitoring-center__reading-value {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.monitoring-center__reading-value {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  color: var(--text-primary);
+}
+
 .monitoring-center__reading strong {
-  margin: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: 31px;
+  line-height: 1;
+  letter-spacing: -0.04em;
 }
-.monitoring-center__card-header h3 {
-  flex: 1;
-  font-size: 14px;
-}
-.monitoring-center__point-icon {
-  display: grid;
-  place-items: center;
-  width: 27px;
-  height: 27px;
-  border-radius: 6px;
+
+.monitoring-center__reading small {
   flex: none;
-  color: var(--monitor-accent);
-  background: var(--item-active-bg);
+  color: var(--text-secondary);
+  font-size: 13px;
 }
+
+.monitoring-center__reading strong,
+.monitoring-center__number,
+.monitoring-center__sample-time,
+.monitoring-center__code {
+  font-variant-numeric: tabular-nums;
+}
+
 .monitoring-center__pin {
   color: var(--el-color-primary);
   flex: none;
 }
-.monitoring-center__card-body {
-  color: var(--monitor-accent);
-  justify-content: space-between;
-  min-height: 58px;
-  margin-top: 9px;
-}
-.monitoring-center__reading {
+
+.monitoring-center__table {
   min-width: 0;
-  color: var(--text-primary);
+  overflow: hidden;
 }
-.monitoring-center__reading > small {
-  display: block;
+
+.monitoring-center__toolbar {
+  padding: 13px 15px;
 }
-.monitoring-center__reading strong {
-  font-size: clamp(19px, 2.2vw, 31px);
+
+.monitoring-center__filters {
+  flex: 0 1 365px;
+  display: grid;
+  grid-template-columns: minmax(104px, 0.65fr) minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
 }
-.monitoring-center__reading strong,
-.monitoring-center__number,
-.monitoring-center__code {
-  font-variant-numeric: tabular-nums;
+
+.monitoring-center__table :deep(.el-table) {
+  --el-table-bg-color: var(--panel-bg);
+  --el-table-tr-bg-color: var(--panel-bg);
+  --el-table-header-bg-color: var(--bg-subtle);
+  --el-table-row-hover-bg-color: var(--table-hover-bg);
+  --el-table-border-color: var(--border-color);
 }
-.monitoring-center__sample-time {
+
+.monitoring-center__table :deep(th.el-table__cell) {
+  padding-block: 7px;
   color: var(--text-secondary);
   font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
-.monitoring-center__row-actions {
-  display: flex;
-  align-items: center;
+
+.monitoring-center__table :deep(td.el-table__cell) {
+  padding-block: 8px;
+}
+
+.monitoring-center__table :deep(.monitoring-row-new > .el-table__cell) {
+  background: var(--item-active-bg);
+}
+
+.monitoring-center__table-footer {
   gap: 8px;
+  padding: 9px 15px;
+  color: var(--text-secondary);
+  font-size: 12px;
 }
-.monitoring-center__row-actions .el-button + .el-button {
-  margin-left: 0;
-}
+
 .monitoring-center__number {
   font-size: 15px;
 }
+
 .monitoring-center__code {
   display: block;
   color: var(--text-secondary);
   font-size: 11px;
   line-height: 1.45;
 }
-.monitoring-center__table {
-  overflow: hidden;
+
+.monitoring-center__sample-time {
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
 }
-.monitoring-center__toolbar {
-  padding: 12px 15px;
+
+.monitoring-center__status {
+  background: var(--tone-bg);
+  color: var(--tone-color);
 }
-.monitoring-center__filters {
-  display: grid;
-  grid-template-columns: minmax(112px, 145px) minmax(153px, 216px);
+
+.monitoring-center__row-actions {
+  display: flex;
+  align-items: center;
   gap: 8px;
 }
-.monitoring-center__tabs {
-  display: flex;
-  gap: 3px;
-  padding: 3px;
-  background: var(--bg-muted);
-  border-radius: 7px;
+
+.monitoring-center__row-actions .el-button + .el-button {
+  margin-left: 0;
 }
-.monitoring-center__tabs button {
-  border: 0;
-  border-radius: 5px;
-  padding: 4px 9px;
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.monitoring-center__tabs button[aria-pressed="true"] {
-  color: var(--el-color-primary);
-  background: var(--panel-bg);
-  font-weight: 600;
-}
-.monitoring-center__table :deep(.el-table) {
-  --el-table-header-bg-color: var(--bg-subtle);
-}
-.monitoring-center__table :deep(.el-table__cell) {
-  padding-block: 6px;
-}
-.monitoring-center__table :deep(.monitoring-row-new > .el-table__cell) {
-  background: var(--item-hover-bg);
-}
-.monitoring-center__table-footer {
-  font-size: 12px;
-  padding: 7px 15px;
-  color: var(--text-secondary);
-}
-@media (max-width: 1050px) {
+
+@container (max-width: 925px) {
   .monitoring-center__cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@media (max-width: 690px) {
+
+@container (max-width: 760px) {
+  .monitoring-center__metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 600px) {
   .monitoring-center__cards {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+@container (max-width: 480px) {
+  .monitoring-center__metric {
+    padding-inline: 9px;
+    gap: 7px;
+  }
+  .monitoring-center__metric-icon {
+    width: 28px;
+    height: 28px;
+  }
+  .monitoring-center__metric-value strong {
+    font-size: 22px;
+  }
   .monitoring-center__filters {
-    grid-template-columns: 1fr;
-    width: 100%;
+    flex-basis: 100%;
   }
 }
 </style>

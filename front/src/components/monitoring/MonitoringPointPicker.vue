@@ -33,7 +33,7 @@ interface TreeNode {
 
 const emit = defineEmits<{ close: []; added: [ids: number[]] }>();
 const { t } = useI18n();
-const pageSize = 8;
+const pageSize = ref(10);
 const channels = ref<ChannelInfo[]>([]);
 const groups = ref<DeviceGroupTreeNode[]>([]);
 const deviceFilter = ref("");
@@ -41,7 +41,7 @@ const search = ref("");
 const kind = ref<MonitorKind>();
 const page = ref(1);
 const activeChannel = ref<ChannelInfo>();
-const draft = ref(new Map<string, MonitorCandidate>());
+const draft = ref(new Map<string, MonitorCandidate & { pinned: boolean }>());
 const issues = ref(new Map<string, string>());
 const saveError = ref("");
 const saving = ref(false);
@@ -59,6 +59,9 @@ let searchTimer: ReturnType<typeof setTimeout> | undefined;
 let alive = true;
 
 const selectedPoints = computed(() => [...draft.value.values()]);
+const selectedPinnedCount = computed(
+  () => selectedPoints.value.filter((point) => point.pinned).length,
+);
 const selectedDevices = computed(
   () => new Set(selectedPoints.value.map((point) => point.channel_id)).size,
 );
@@ -120,10 +123,7 @@ async function loadDevices() {
     if (!alive) return;
     channels.value = channelList;
     groups.value = groupTree.groups;
-    activeChannel.value =
-      channelList.find((channel) =>
-        [0, 1, 2, 7].includes(channel.protocol_type),
-      ) ?? channelList[0];
+    activeChannel.value = channelList[0];
   } catch {
     if (alive) deviceError.value = true;
   } finally {
@@ -151,6 +151,7 @@ function queueCatalog(delay = 0) {
 async function loadCatalog() {
   const channel = activeChannel.value;
   if (!channel) return;
+  const limit = pageSize.value;
   const handle = new AbortController();
   request = handle;
   try {
@@ -159,17 +160,17 @@ async function loadCatalog() {
       {
         search: search.value.trim(),
         kind: kind.value || undefined,
-        offset: (page.value - 1) * pageSize,
-        limit: pageSize,
+        offset: (page.value - 1) * limit,
+        limit,
       },
       handle.signal,
     );
     if (!handle.signal.aborted) {
       catalog.value = result;
-      const lastPage = Math.max(1, Math.ceil(result.total / pageSize));
+      const lastPage = Math.max(1, Math.ceil(result.total / limit));
       if (page.value > lastPage) page.value = lastPage;
       for (const point of result.items)
-        if (point.already_added) draft.value.delete(pointReferenceKey(point));
+        if (point.already_added) removeFromDraft(point);
     }
   } catch {
     if (!handle.signal.aborted) pointError.value = true;
@@ -186,7 +187,9 @@ watch(
   },
   { flush: "post" },
 );
-watch([search, kind, page], () => queueCatalog(180), { flush: "post" });
+watch([search, kind, page, pageSize], () => queueCatalog(180), {
+  flush: "post",
+});
 
 function removeFromDraft(point: MonitorCandidate) {
   const key = pointReferenceKey(point);
@@ -195,9 +198,10 @@ function removeFromDraft(point: MonitorCandidate) {
 }
 
 function toggleSelection(point: MonitorCandidate, checked: boolean) {
+  const key = pointReferenceKey(point);
   if (!checked) removeFromDraft(point);
-  else if (!point.already_added)
-    draft.value.set(pointReferenceKey(point), point);
+  else if (!point.already_added && !draft.value.has(key))
+    draft.value.set(key, { ...point, pinned: false });
 }
 
 function candidateRowClass({ row }: { row: MonitorCandidate }) {
@@ -207,6 +211,11 @@ function candidateRowClass({ row }: { row: MonitorCandidate }) {
 function clearSelection() {
   draft.value.clear();
   issues.value.clear();
+}
+
+function setSelectedPinned(pinned: boolean) {
+  if (saving.value) return;
+  for (const point of selectedPoints.value) point.pinned = pinned;
 }
 
 async function submit() {
@@ -384,7 +393,7 @@ onUnmounted(() => {
                   :model-value="
                     row.already_added || draft.has(pointReferenceKey(row))
                   "
-                  :disabled="row.already_added"
+                  :disabled="row.already_added || saving"
                   :aria-label="row.name"
                   @change="(checked: boolean) => toggleSelection(row, checked)"
                 />
@@ -430,12 +439,15 @@ onUnmounted(() => {
               t("monitoring.pointCount", { count: catalog.total })
             }}</span>
             <el-pagination
-              v-if="catalog.total > pageSize"
+              v-if="catalog.supported"
               v-model:current-page="page"
-              :page-size="pageSize"
+              v-model:page-size="pageSize"
+              :page-sizes="[10, 20, 50, 100]"
+              :pager-count="5"
               :total="catalog.total"
-              layout="prev, pager, next"
+              layout="sizes, prev, pager, next"
               small
+              @size-change="page = 1"
             />
           </div>
         </div>
@@ -450,7 +462,7 @@ onUnmounted(() => {
           <el-button
             link
             type="primary"
-            :disabled="!draft.size"
+            :disabled="!draft.size || saving"
             @click="clearSelection"
             >{{ t("common.clear") }}</el-button
           >
@@ -458,6 +470,23 @@ onUnmounted(() => {
         <small>{{
           t("monitoring.fromDevices", { count: selectedDevices })
         }}</small>
+        <div v-if="draft.size" class="monitor-picker__pin-actions">
+          <el-button
+            link
+            type="primary"
+            size="small"
+            :disabled="saving || selectedPinnedCount === draft.size"
+            @click="setSelectedPinned(true)"
+            >{{ t("monitoring.pinAll") }}</el-button
+          >
+          <el-button
+            link
+            size="small"
+            :disabled="saving || selectedPinnedCount === 0"
+            @click="setSelectedPinned(false)"
+            >{{ t("monitoring.unpinAll") }}</el-button
+          >
+        </div>
         <p v-if="!draft.size" class="monitor-picker__message">
           {{ t("monitoring.selectedEmpty") }}
         </p>
@@ -472,6 +501,13 @@ onUnmounted(() => {
                 <small class="monitor-picker__metadata"
                   >{{ point.device_name }} · {{ point.code }}</small
                 >
+                <el-checkbox
+                  v-model="point.pinned"
+                  size="small"
+                  :disabled="saving"
+                  :aria-label="t('monitoring.pinPoint', { name: point.name })"
+                  >{{ t("monitoring.pin") }}</el-checkbox
+                >
                 <small
                   v-if="issues.has(pointReferenceKey(point))"
                   class="monitor-picker__issue"
@@ -482,6 +518,7 @@ onUnmounted(() => {
               <el-button
                 text
                 :icon="Close"
+                :disabled="saving"
                 :title="t('monitoring.unselect', { name: point.name })"
                 :aria-label="t('monitoring.unselect', { name: point.name })"
                 @click="removeFromDraft(point)"
@@ -561,6 +598,15 @@ onUnmounted(() => {
   color: var(--text-secondary);
   font-size: 12px;
 }
+.monitor-picker__pin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.monitor-picker__pin-actions .el-button + .el-button {
+  margin-left: 0;
+}
 .monitor-picker__selected-scroll {
   flex: 1;
   min-height: 0;
@@ -593,6 +639,11 @@ onUnmounted(() => {
 .monitor-picker__pagination {
   flex-wrap: wrap;
   gap: 8px;
+}
+.monitor-picker__pagination :deep(.el-pagination) {
+  max-width: 100%;
+  flex-wrap: wrap;
+  row-gap: 4px;
 }
 .monitor-picker__table :deep(.is-selected-point > .el-table__cell) {
   background: var(--management-soft);

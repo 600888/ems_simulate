@@ -1,4 +1,5 @@
 import { instance } from "./http";
+import type { TrendPoint } from "@/utils/opcuaTrendPlot";
 
 export type MonitorStatus =
   | "normal"
@@ -12,8 +13,8 @@ export type MonitorKind = "analog" | "digital";
 
 export interface PointReference {
   channel_id: number;
-  source: "yc" | "yx" | "opcua";
-  point_id: number;
+  source: "yc" | "yx" | "opcua" | "dlt698" | "iec61850";
+  point_id: number | string;
 }
 
 interface PointDisplay {
@@ -78,12 +79,13 @@ export async function getMonitoringCandidates(
 }
 
 export async function addMonitoringEntries(
-  points: MonitorCandidate[],
+  points: (PointReference & { pinned?: boolean })[],
 ): Promise<AddResult> {
-  const references = points.map(({ channel_id, source, point_id }) => ({
+  const references = points.map(({ channel_id, source, point_id, pinned }) => ({
     channel_id,
     source,
     point_id,
+    pinned,
   }));
   const { data } = await instance.post(
     `${base}/entries/batch`,
@@ -108,6 +110,13 @@ export async function removeMonitoringEntry(id: number): Promise<void> {
   await instance.delete(`${base}/entries/${id}`, { silentErrors: true });
 }
 
+export async function clearMonitoringEntries(): Promise<number> {
+  const { data } = await instance.delete(`${base}/entries`, {
+    silentErrors: true,
+  });
+  return data.data.deleted_count;
+}
+
 export async function getMonitoringSnapshots(
   ids: number[],
   signal: AbortSignal,
@@ -117,5 +126,22 @@ export async function getMonitoringSnapshots(
     { ids },
     { signal, silentErrors: true },
   );
+  return data.data;
+}
+
+export async function getMonitoringTrends(
+  cursor: string | undefined,
+  signal: AbortSignal,
+): Promise<{
+  cursor: string;
+  reset: boolean;
+  cutoff: string;
+  series: Record<number, TrendPoint[]>;
+}> {
+  const { data } = await instance.get(`${base}/trends`, {
+    params: { cursor },
+    signal,
+    silentErrors: true,
+  });
   return data.data;
 }

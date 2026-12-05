@@ -7,16 +7,16 @@ import {
   shallowRef,
 } from "vue";
 import {
+  clearMonitoringEntries,
   getMonitoringEntries,
   getMonitoringSnapshots,
+  getMonitoringTrends,
   type MonitorEntry,
   type MonitorSnapshot,
 } from "@/api/monitoringApi";
 import type { TrendPoint } from "@/utils/opcuaTrendPlot";
 
 const MONITOR_INTERVAL_MS = 2000;
-const MONITOR_TREND_MS = 30 * 60 * 1000;
-const MAX_TREND_SAMPLES = MONITOR_TREND_MS / MONITOR_INTERVAL_MS + 1;
 const SNAPSHOT_BATCH_SIZE = 2000;
 
 export function useMonitoringBoard() {
@@ -28,31 +28,23 @@ export function useMonitoringBoard() {
   const loading = ref(true);
   const listError = ref(false);
   const refreshError = ref(false);
-  const gaps = new Set<number>();
+  let trendCursor: string | undefined;
   let active = false;
   let failures = 0;
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let snapshotRequest: AbortController | undefined;
   let listRequest: AbortController | undefined;
 
-  function markGap() {
-    for (const entry of entries.value) if (entry.pinned) gaps.add(entry.id);
-  }
-
   function stopPolling() {
     clearTimeout(pollTimer);
     snapshotRequest?.abort();
-    markGap();
   }
 
-  function applySnapshots(items: MonitorSnapshot[], observedAt: string) {
+  function applySnapshots(items: MonitorSnapshot[]) {
     const nextReadings = { ...readings.value };
-    const nextTrends = { ...trends.value };
-    const byId = new Map(entries.value.map((entry) => [entry.id, entry]));
-    const cutoff = Date.parse(observedAt) - MONITOR_TREND_MS;
+    const ids = new Set(entries.value.map((entry) => entry.id));
     for (const sample of items) {
-      const entry = byId.get(sample.id);
-      if (!entry) continue;
+      if (!ids.has(sample.id)) continue;
       const previous = nextReadings[sample.id];
       nextReadings[sample.id] = {
         ...sample,
@@ -61,28 +53,30 @@ export function useMonitoringBoard() {
           (sample.status === "normal" ? null : previous?.sampled_at) ??
           null,
       };
-      const series = (nextTrends[sample.id] ?? []).filter(
-        (point) => Date.parse(point.timestamp ?? "") >= cutoff,
-      );
-      if (
-        entry.pinned &&
-        sample.status === "normal" &&
-        typeof sample.value === "number" &&
-        sample.kind === "analog"
-      ) {
-        series.push({
-          timestamp: observedAt,
-          value: sample.value,
-          breakBefore: gaps.delete(sample.id),
-        });
-      } else if (entry.pinned) {
-        gaps.add(sample.id);
-      }
-      if (entry.pinned)
-        nextTrends[sample.id] = series.slice(-MAX_TREND_SAMPLES);
     }
     readings.value = nextReadings;
+  }
+
+  async function refreshTrends(signal: AbortSignal) {
+    const points = entries.value.filter(
+      (entry) => entry.pinned && entry.kind === "analog",
+    );
+    if (!points.length) return;
+    const result = await getMonitoringTrends(trendCursor, signal);
+    if (signal.aborted) return;
+    const cutoff = Date.parse(result.cutoff);
+    const nextTrends: Record<number, TrendPoint[]> = {};
+    for (const entry of points) {
+      const previous = result.reset ? [] : (trends.value[entry.id] ?? []);
+      const added = result.series[entry.id] ?? [];
+      const retained = previous.filter(
+        (point) => Date.parse(point.timestamp ?? "") >= cutoff,
+      );
+      if (retained.length || added.length)
+        nextTrends[entry.id] = retained.concat(added);
+    }
     trends.value = nextTrends;
+    trendCursor = result.cursor;
   }
 
   async function poll() {
@@ -98,6 +92,10 @@ export function useMonitoringBoard() {
     const request = new AbortController();
     snapshotRequest = request;
     const ids = entries.value.map((entry) => entry.id);
+    const history = refreshTrends(request.signal).then(
+      () => true,
+      () => false,
+    );
     try {
       const received: MonitorSnapshot[] = [];
       let observedAt = "";
@@ -110,18 +108,20 @@ export function useMonitoringBoard() {
         received.push(...result.items);
         observedAt = result.observed_at;
       }
-      applySnapshots(received, observedAt);
+      applySnapshots(received);
       lastRefresh.value = observedAt;
-      failures = 0;
-      refreshError.value = false;
+      const historyLoaded = await history;
+      if (request.signal.aborted) return;
+      failures = historyLoaded ? 0 : failures + 1;
+      refreshError.value = !historyLoaded;
       if (received.length < ids.length) void loadEntries();
     } catch {
       if (!request.signal.aborted) {
         failures += 1;
         refreshError.value = true;
-        markGap();
       }
     } finally {
+      await history;
       snapshotRequest = undefined;
       if (active && !paused.value && !listRequest) {
         const delay = request.signal.aborted
@@ -143,6 +143,11 @@ export function useMonitoringBoard() {
     try {
       const next = await getMonitoringEntries(request.signal);
       if (request.signal.aborted) return;
+      const previousPinned = new Set(
+        entries.value.filter((entry) => entry.pinned).map((entry) => entry.id),
+      );
+      if (next.some((entry) => entry.pinned && !previousPinned.has(entry.id)))
+        trendCursor = undefined;
       entries.value = next;
       readings.value = Object.fromEntries(
         next.flatMap((entry) =>
@@ -158,14 +163,15 @@ export function useMonitoringBoard() {
             : [],
         ),
       );
-      const pinned = new Set(
-        next.filter((entry) => entry.pinned).map((entry) => entry.id),
-      );
-      for (const id of gaps) if (!pinned.has(id)) gaps.delete(id);
       if (!next.length) {
+        trendCursor = undefined;
         lastRefresh.value = undefined;
         refreshError.value = false;
       }
+      if (paused.value)
+        await refreshTrends(request.signal).catch(() => {
+          if (!request.signal.aborted) refreshError.value = true;
+        });
     } catch {
       if (!request.signal.aborted) listError.value = true;
     } finally {
@@ -175,6 +181,23 @@ export function useMonitoringBoard() {
         void poll();
       }
     }
+  }
+
+  async function clearEntries() {
+    const count = await clearMonitoringEntries();
+    listRequest?.abort();
+    listRequest = undefined;
+    stopPolling();
+    entries.value = [];
+    readings.value = {};
+    trends.value = {};
+    trendCursor = undefined;
+    lastRefresh.value = undefined;
+    failures = 0;
+    refreshError.value = false;
+    listError.value = false;
+    loading.value = false;
+    return count;
   }
 
   function togglePause() {
@@ -212,5 +235,6 @@ export function useMonitoringBoard() {
     paused,
     togglePause,
     loadEntries,
+    clearEntries,
   };
 }
