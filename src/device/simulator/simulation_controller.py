@@ -269,6 +269,8 @@ class SimulationController:
         point = point_simulator.point
         before = point.real_value if isinstance(point, Yc) else point.value
         point_simulator.simulate()
+        if point_simulator.simulate_method != SimulateMethod.NoSimulation and not point.is_locked_by_mapping:
+            point.is_valid = True
         after = point.real_value if isinstance(point, Yc) else point.value
         changed = after != before
         if not changed or not write_protocol:

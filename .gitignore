@@ -199,6 +199,9 @@ plan/features/*
 !plan/features/device-configuration/
 plan/features/device-configuration/*
 !plan/features/device-configuration/device-form-tabs-protocol-security-design.md
+!plan/features/monitoring-center/
+plan/features/monitoring-center/*
+!plan/features/monitoring-center/implementation-plan.md
 !plan/features/server-connection-monitoring/
 plan/features/server-connection-monitoring/*
 !plan/features/server-connection-monitoring/backend-implementation-plan.md

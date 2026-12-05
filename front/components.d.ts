@@ -124,6 +124,8 @@ declare module 'vue' {
     MessageViewDialog: typeof import('./src/components/device/MessageViewDialog.vue')['default']
     MessageViewPanel: typeof import('./src/components/device/MessageViewPanel.vue')['default']
     ModelExportDialog: typeof import('./src/components/device/ModelExportDialog.vue')['default']
+    MonitoringPointPicker: typeof import('./src/components/monitoring/MonitoringPointPicker.vue')['default']
+    MonitoringTrend: typeof import('./src/components/monitoring/MonitoringTrend.vue')['default']
     OpcUaAcquisition: typeof import('./src/components/device/OpcUaAcquisition.vue')['default']
     OpcUaAddressSpace: typeof import('./src/components/device/OpcUaAddressSpace.vue')['default']
     OpcUaDeviceSecurityConfig: typeof import('./src/components/device/OpcUaDeviceSecurityConfig.vue')['default']

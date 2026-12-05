@@ -2,9 +2,7 @@
   <el-dialog
     v-model="visible"
     :title="t('deviceManagement.title')"
-    width="min(1480px, 96vw)"
-    top="5vh"
-    class="device-management-dialog"
+    class="device-management-dialog management-dialog"
     destroy-on-close
     :close-on-click-modal="!busy"
     :close-on-press-escape="!busy"
@@ -824,110 +822,9 @@ onUnmounted(() => {
 
 <style lang="scss">
 .device-management-dialog {
-  --management-accent: #5265e8;
-  --management-soft: color-mix(
-    in srgb,
-    var(--management-accent) 8%,
-    var(--panel-bg)
-  );
-  padding: 0;
-  border-radius: 10px;
-  overflow: hidden;
-  background: var(--panel-bg);
-  color: var(--text-primary);
-  .el-dialog__header {
-    margin: 0;
-    padding: 20px 24px;
-    border-bottom: 1px solid var(--border-color);
-  }
-  .el-dialog__headerbtn {
-    top: 10px;
-  }
-  .el-dialog__body {
-    padding: 0;
-  }
-  .el-dialog__footer {
-    padding: 14px 24px;
-    border-top: 1px solid var(--border-color);
-  }
-  .management-heading {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding-right: 24px;
-    > .el-icon {
-      font-size: 21px;
-      color: var(--management-accent);
-    }
-    h2 {
-      margin: 0;
-      font-size: 18px;
-      font-weight: 600;
-    }
-    > span {
-      font-size: 12px;
-      color: var(--text-secondary);
-    }
-  }
-  .management-layout {
-    display: flex;
-    height: min(720px, 72vh);
-    min-height: 360px;
-  }
-  .management-sidebar {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    width: 232px;
+  .management-tree-node .status-dot {
+    margin-left: auto;
     flex-shrink: 0;
-    padding: 18px 14px;
-    border-right: 1px solid var(--border-color);
-    background: var(--bg-subtle);
-  }
-  .tree-caption {
-    font-size: 12px;
-    color: var(--text-secondary);
-    padding: 0 8px;
-  }
-  .management-tree-scroll {
-    flex: 1;
-    min-height: 0;
-  }
-  .el-tree {
-    background: transparent;
-    --el-tree-node-hover-bg-color: var(--item-hover-bg);
-    color: var(--text-primary);
-  }
-  .el-tree-node__content {
-    height: 38px;
-    border-radius: 5px;
-    margin-bottom: 3px;
-  }
-  .el-tree-node.is-current > .el-tree-node__content {
-    background: var(--management-soft);
-    color: var(--management-accent);
-  }
-  .management-tree-node {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    flex: 1;
-    min-width: 0;
-    padding-right: 8px;
-    font-size: 12px;
-    .tree-node-label {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    small {
-      margin-left: auto;
-      color: var(--text-secondary);
-    }
-    .status-dot {
-      margin-left: auto;
-      flex-shrink: 0;
-    }
   }
   .status-dot {
     width: 5px;
@@ -955,31 +852,6 @@ onUnmounted(() => {
       align-items: center;
       gap: 4px;
     }
-  }
-  .management-main {
-    flex: 1;
-    min-width: 0;
-    padding: 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .management-list {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    overflow: hidden;
-  }
-  .management-filters {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    justify-content: space-between;
-    padding: 12px 16px;
-    flex-wrap: wrap;
   }
   .management-tabs {
     display: flex;
@@ -1046,26 +918,6 @@ onUnmounted(() => {
     margin-left: auto;
     font-size: 11px;
     color: var(--text-secondary);
-  }
-  .management-table {
-    flex: 1;
-    min-height: 0;
-    font-size: 12px;
-    --el-table-header-bg-color: var(--bg-subtle);
-    --el-table-border-color: var(--border-color);
-    --el-table-text-color: var(--text-primary);
-    --el-table-header-text-color: var(--text-secondary);
-    th.el-table__cell {
-      font-weight: 500;
-      height: 38px;
-    }
-    td.el-table__cell {
-      height: 54px;
-      padding: 6px 0;
-    }
-    .el-table__inner-wrapper::before {
-      display: none;
-    }
   }
   .device-name-cell {
     display: flex;
@@ -1143,28 +995,6 @@ onUnmounted(() => {
     width: 1px;
     background: var(--border-color);
   }
-  .management-pagination {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 14px 16px;
-    font-size: 11px;
-    color: var(--text-secondary);
-  }
-  .management-footer {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    justify-content: space-between;
-    > span {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      color: var(--text-secondary);
-      font-size: 11px;
-      text-align: left;
-    }
-  }
   .operation-details {
     font-size: 12px;
     color: var(--text-secondary);
@@ -1182,9 +1012,6 @@ onUnmounted(() => {
     }
   }
   @media (max-width: 1100px) {
-    .management-sidebar {
-      width: 200px;
-    }
     .management-search .el-input {
       width: 170px;
     }
@@ -1193,25 +1020,12 @@ onUnmounted(() => {
     }
   }
   @media (max-width: 720px) {
-    .management-heading > span {
-      display: none;
-    }
-    .management-sidebar {
-      width: 165px;
-      padding: 12px 8px;
-    }
-    .management-main {
-      padding: 8px;
-    }
     .management-search {
       flex-wrap: wrap;
     }
     .management-legend {
       flex-wrap: wrap;
       gap: 6px;
-    }
-    .management-footer > span {
-      max-width: 80%;
     }
   }
 }

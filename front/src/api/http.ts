@@ -9,6 +9,12 @@ import "element-plus/es/components/message/style/css";
 import { HTTP_TIMEOUT, ERROR_DEBOUNCE_MS } from "@/constants";
 import i18n from "@/i18n";
 
+declare module "axios" {
+  interface AxiosRequestConfig {
+    silentErrors?: boolean;
+  }
+}
+
 const API_BASE_URL = import.meta.env.VUE_APP_API_BASE || "/";
 
 export const instance = axios.create({
@@ -148,16 +154,20 @@ instance.interceptors.response.use(
     ) {
       const errorMsg =
         response.data.message || i18n.global.t("common.requestFailed");
+      const error = new Error(errorMsg);
+      if (response.config.silentErrors) return Promise.reject(error);
       showErrorOnce(errorMsg);
-      return Promise.reject(markErrorNotified(new Error(errorMsg)));
+      return Promise.reject(markErrorNotified(error));
     }
     return response;
   },
   (error) => {
+    if (axios.isCancel(error)) return Promise.reject(error);
     const message = getApiErrorMessage(
       error,
       i18n.global.t("common.networkRequestFailed"),
     );
+    if (error.config?.silentErrors) return Promise.reject(new Error(message));
     showErrorOnce(message);
     return Promise.reject(markErrorNotified(new Error(message)));
   },

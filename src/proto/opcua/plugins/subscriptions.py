@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import suppress
+from datetime import UTC, datetime
 
 from src.proto.opcua.core.feature_config import SubscriptionsConfig
 from src.proto.opcua.plugins.base import PluginContext
@@ -13,6 +14,7 @@ class SubscriptionsPlugin:
         self._states: list[dict] = []
         self._error: str | None = None
         self._generation = 0
+        self._samples: dict[str, dict] = {}
 
     async def initialize(self, context: PluginContext) -> None:
         self._port = context.subscription_port
@@ -24,9 +26,17 @@ class SubscriptionsPlugin:
     async def _restore(self) -> None:
         self._generation += 1
         generation = self._generation
+        self._samples.clear()
 
         async def changed(snapshot: dict) -> None:
             if generation == self._generation:
+                node_id = snapshot.get("node_id")
+                if node_id is not None:
+                    last_good = self._samples.get(node_id, {}).get("last_good")
+                    if snapshot["status_code"].startswith("Good") and snapshot["value"] is not None:
+                        last_good = snapshot["source_timestamp"] or snapshot["server_timestamp"]
+                        last_good = last_good or datetime.now(UTC).isoformat()
+                    self._samples[node_id] = {**snapshot, "last_good": last_good}
                 await self._sink.emit({"kind": "value", "source": "subscription", **snapshot})
 
         await self._port.clear_subscriptions()
@@ -59,6 +69,7 @@ class SubscriptionsPlugin:
             if not lost:
                 lost = True
                 self._generation += 1
+                self._samples.clear()
                 for state in self._states:
                     state["running"] = False
                 await self._sink.emit({"kind": "connection", "state": "disconnected"})
@@ -74,6 +85,7 @@ class SubscriptionsPlugin:
 
     async def stop(self) -> None:
         self._generation += 1
+        self._samples.clear()
         if self._task:
             self._task.cancel()
             with suppress(asyncio.CancelledError):
@@ -92,3 +104,6 @@ class SubscriptionsPlugin:
 
     def status(self) -> dict:
         return {"subscriptions": self._states, "generation": self._generation, "error": self._error}
+
+    def cached_sample(self, node_id: str) -> dict | None:
+        return self._samples.get(node_id)

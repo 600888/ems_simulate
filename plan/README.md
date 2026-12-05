@@ -24,6 +24,7 @@
 
 ### 功能
 
+- [监控中台实现计划](features/monitoring-center/implementation-plan.md)
 - [服务端客户端连接监控后端实施计划](features/server-connection-monitoring/backend-implementation-plan.md)
 - [自动读取后端任务重构计划](features/auto-read/auto-read-backend-task-refactor-plan.md)
 - [设备表单协议与安全设计](features/device-configuration/device-form-tabs-protocol-security-design.md)

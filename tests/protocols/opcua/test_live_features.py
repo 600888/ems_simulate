@@ -107,6 +107,9 @@ async def test_subscription_revisions_item_errors_and_reconnect():
         assert subscription["items"][1]["status_code"] == "BadNodeIdUnknown"
         await client.write("ns=2;s=power", 9.0)
         await until(lambda: any(item.get("value") == 9.0 for item in client.stream.page()["events"]))
+        cached = client.cached_point_sample("urn:test:sub", "ns=2;s=power")
+        assert cached and cached["value"] == 9.0 and cached["last_good"]
+        assert client.cached_point_sample("urn:another-server", "ns=2;s=power") is None
         await server.stop()
         await until(lambda: not client.running)
         await server.start()
@@ -122,6 +125,7 @@ async def test_subscription_revisions_item_errors_and_reconnect():
         await asyncio.sleep(0.2)
         assert len([item for item in client.stream.page()["events"] if item.get("value") == 12.0]) == 1
         await client.configure_subscriptions({"subscriptions": []})
+        assert client.cached_point_sample("urn:test:sub", "ns=2;s=power") is None
         before = client.stream.page()["latest_sequence"]
         await client.write("ns=2;s=power", 13.0)
         await asyncio.sleep(0.2)

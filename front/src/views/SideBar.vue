@@ -13,6 +13,18 @@
       <!-- 1. 头部徽标与主题切换 -->
       <SideNavHeader :is-collapse="sidebarDisplayCollapsed" />
 
+      <RouterLink
+        class="sidebar-monitoring-link"
+        :class="{ 'is-collapsed': sidebarDisplayCollapsed }"
+        :to="{ name: 'monitoring-center' }"
+        :aria-label="t('monitoring.title')"
+        :title="sidebarDisplayCollapsed ? t('monitoring.title') : undefined"
+        @click="closeSidebarOverlay"
+      >
+        <el-icon><DataLine /></el-icon>
+        <span v-if="!sidebarDisplayCollapsed">{{ t("monitoring.title") }}</span>
+      </RouterLink>
+
       <!-- 2. 操作按钮组 -->
       <SideNavActions
         :is-collapse="sidebarDisplayCollapsed"
@@ -130,7 +142,7 @@ import {
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox, ElIcon } from "element-plus";
 import type { ElTree, ElScrollbar } from "element-plus";
-import { Right, Cpu, Folder } from "@element-plus/icons-vue";
+import { Right, Cpu, Folder, DataLine } from "@element-plus/icons-vue";
 
 import SideNavHeader from "@/components/layout/SideNavHeader.vue";
 import SideNavActions from "@/components/layout/SideNavActions.vue";
@@ -142,7 +154,11 @@ import AddDeviceGroupDialog from "@/components/device/AddDeviceGroupDialog.vue";
 import CopyDeviceDialog from "@/components/device/CopyDeviceDialog.vue";
 
 import { currentTheme } from "@/utils/theme";
-import { isCollapse, sidebarOverlayMode } from "@/components/header/isCollapse";
+import {
+  closeSidebarOverlay,
+  isCollapse,
+  sidebarOverlayMode,
+} from "@/components/header/isCollapse";
 import menuRouter from "@/router/index";
 import {
   delView,
@@ -1128,6 +1144,34 @@ watch(refreshCounter, () => {
 </script>
 
 <style lang="scss" scoped>
+.sidebar-monitoring-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  margin: 0 16px 14px;
+  padding: 0 12px;
+  border-radius: 7px;
+  color: var(--text-primary);
+  font-weight: 600;
+  text-decoration: none;
+
+  .el-icon {
+    font-size: 18px;
+  }
+  &:hover {
+    background: var(--item-hover-bg);
+  }
+  &.router-link-active {
+    background: var(--item-active-bg);
+    color: var(--el-color-primary);
+  }
+  &.is-collapsed {
+    justify-content: center;
+    margin-inline: 8px;
+    padding-inline: 0;
+  }
+}
 /* 全局侧边栏基础样式 - 通过主题变量驱动 */
 .sidebar {
   position: relative;

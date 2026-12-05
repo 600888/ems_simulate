@@ -1,9 +1,11 @@
 import { opcuaZhCN } from "./opcua";
 import { deviceManagementZhCN } from "./deviceManagement";
 import { toolsZhCN } from "./tools";
+import { monitoringZhCN } from "./monitoring";
 
 export default {
   tools: toolsZhCN,
+  monitoring: monitoringZhCN,
   deviceManagement: deviceManagementZhCN,
   opcua: opcuaZhCN,
   common: {

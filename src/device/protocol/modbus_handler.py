@@ -243,6 +243,7 @@ class ModbusServerHandler(ServerHandler):
                             client_info = get_current_client_info() or "未知客户端"
                             with track_change(ChangeSource.PROTOCOL, f"Modbus客户端远程写入 {point.code}", client_info):
                                 point.value = new_value
+                            point.is_valid = True
 
     def get_value_by_address(self, func_code: int, slave_id: int, address: int) -> Any:
         """根据地址获取值"""

@@ -11,6 +11,7 @@ from src.data.model.dlt698 import Dlt698Point
 from src.data.model.goose_publisher import GooseEntry, GooseEntryDict, GoosePublisher, GoosePublisherDict
 from src.data.model.goose_receiver import GooseReceiverConfig, GooseSubscriptionConfig
 from src.data.model.iec61850_modeling import Iec61850ModelProject, Iec61850ModelVersion
+from src.data.model.monitoring_entry import MonitoringEntry
 from src.data.model.opcua_config import OpcUaConfig
 from src.data.model.opcua_feature import OpcUaFeature
 from src.data.model.opcua_node import OpcUaNode
@@ -60,4 +61,5 @@ __all__ = [
     "OpcUaSecret",
     "OpcUaNode",
     "OpcUaPoint",
+    "MonitoringEntry",
 ]

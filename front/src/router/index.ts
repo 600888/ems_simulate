@@ -7,6 +7,12 @@ const menuRouter = createRouter({
   history: createWebHashHistory(),
   routes: [
     {
+      path: "/monitoring",
+      name: "monitoring-center",
+      component: () => import("../views/MonitoringCenter.vue"),
+      meta: { title: "monitoring.title" },
+    },
+    {
       path: "/dlt698-preview",
       name: "dlt698-preview",
       component: () => import("../views/Dlt698Preview.vue"),
@@ -105,8 +111,12 @@ const menuRouter = createRouter({
 
 // 全局后置钩子，用于收集访问过的页面作为标签页
 menuRouter.afterEach((to) => {
-  // IEC61850 子页面都属于具体设备，复用设备标签；仅设备和 SCL 页面创建独立标签。
-  if (!to.path.startsWith("/device") && !to.path.startsWith("/scl")) return;
+  if (
+    !to.path.startsWith("/device") &&
+    !to.path.startsWith("/scl") &&
+    to.name !== "monitoring-center"
+  )
+    return;
 
   // addView 内部已按 path 去重：存在则更新，不存在则新增
   // 页面刷新时 visitedViews 从 localStorage 恢复，addView 会找到已有标签并更新，不会重复创建

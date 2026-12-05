@@ -63,6 +63,18 @@ class OpcUaClient(UaFacade):
         resolved = await self._core.resolve_node_id(namespace_uri, node_id)
         return await self._core.read(resolved)
 
+    def cached_point_sample(self, namespace_uri: str, node_id: str) -> dict | None:
+        if not self.running:
+            return None
+        resolved = self._core.cached_node_id(namespace_uri, node_id)
+        if resolved is None:
+            return None
+        try:
+            plugin = cast(SubscriptionsPlugin, self._registry.feature("subscriptions"))
+        except ValueError:
+            return None
+        return plugin.cached_sample(resolved)
+
     async def write(self, node_id: str, value: Any) -> dict[str, Any]:
         return await self._core.write(node_id, value)
 

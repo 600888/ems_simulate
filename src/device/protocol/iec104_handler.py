@@ -9,7 +9,8 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 import time
-from typing import Any
+from typing import Any, get_type_hints
+from weakref import WeakKeyDictionary, ref
 
 import c104
 
@@ -21,6 +22,7 @@ from src.enums.point_data import Yc, Yk, Yt, Yx
 from src.enums.points.base_point import BasePoint
 from src.enums.points.iec104_command_mode import IEC104CommandMode
 from src.enums.points.iec104_quality import (
+    decode_quality_from_c104,
     encode_quality_for_c104,
     supports_quality,
 )
@@ -542,6 +544,7 @@ class IEC104ClientHandler(ClientHandler):
         self._counter_interrogation_on_connect = False
         self._maintenance_task = None
         self._reconnect_lock = asyncio.Lock()
+        self._received_samples: WeakKeyDictionary[BasePoint, tuple[float, int, datetime | None]] = WeakKeyDictionary()
 
     def initialize(self, config: dict[str, Any]) -> None:
         """初始化 IEC104 客户端
@@ -655,6 +658,8 @@ class IEC104ClientHandler(ClientHandler):
         """连接到 IEC104 服务器"""
         try:
             if self._client:
+                if not self._client.is_connected:
+                    self._received_samples.clear()
                 is_connected = await self._client.connect(timeout=self._connect_timeout)
                 self._is_running = is_connected
                 if is_connected:
@@ -949,12 +954,43 @@ class IEC104ClientHandler(ClientHandler):
         for point in points:
             point_type = _resolve_c104_type(point)
             common_address = int(point.rtu_addr) if point.rtu_addr else 1
-            self._client.add_point(
+            native = self._client.add_point(
                 io_address=int(point.address),
                 point_type=point_type,
                 common_address=common_address,
                 command_mode=_resolve_command_mode(point),
             )
+            if native is not None and point.frame_type in (0, 1):
+                self._received_samples.pop(point, None)
+                self._observe_monitoring_point(point, native)
+
+    def _observe_monitoring_point(self, monitored: BasePoint, native: c104.Point) -> None:
+        handler_ref, monitored_ref = ref(self), ref(monitored)
+
+        def receive(
+            point: c104.Point,
+            previous_info: c104.Information,
+            message: c104.IncomingMessage,
+        ) -> c104.ResponseState:
+            handler, target = handler_ref(), monitored_ref()
+            if handler is None or target is None:
+                return c104.ResponseState.SUCCESS
+            try:
+                quality = decode_quality_from_c104(point, target.frame_type).to_int()
+                last_good = handler._received_samples.get(target, (0, 0, None))[2]
+                if quality == 0:
+                    last_good = _c104_connection_time_utc(point.recorded_at or point.processed_at)
+                handler._received_samples[target] = (float(point.value), quality, last_good)
+            except (TypeError, ValueError):
+                pass
+            return c104.ResponseState.SUCCESS
+
+        # The native binding checks argument names and evaluated annotations.
+        receive.__annotations__ = get_type_hints(receive)
+        native.on_receive(callable=receive)
+
+    def received_monitoring_sample(self, point: BasePoint) -> tuple[float, int, datetime | None] | None:
+        return self._received_samples.get(point)
 
     def update_command_mode(self, point: BasePoint, mode: str) -> None:
         if self._client:

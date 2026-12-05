@@ -1,9 +1,11 @@
 import { opcuaEnUS } from "./opcua";
 import { deviceManagementEnUS } from "./deviceManagement";
 import { toolsEnUS } from "./tools";
+import { monitoringEnUS } from "./monitoring";
 
 export default {
   tools: toolsEnUS,
+  monitoring: monitoringEnUS,
   deviceManagement: deviceManagementEnUS,
   opcua: opcuaEnUS,
   common: {

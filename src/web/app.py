@@ -19,6 +19,7 @@ from src.web.api.dlt698 import router as dlt698_router
 from src.web.api.exceptions import BizError
 from src.web.api.log_router import log_router
 from src.web.api.modeling import router as modeling_router
+from src.web.api.monitoring import monitoring_router
 from src.web.api.network_interfaces import router as network_interfaces_router
 from src.web.api.opcua import opcua_router
 from src.web.api.point import point_mapping_router, point_router, point_tree_router
@@ -133,6 +134,7 @@ def create_app():
     # 注册路由
     app.include_router(channel_router)
     app.include_router(device_router)
+    app.include_router(monitoring_router)
     app.include_router(point_router)
     app.include_router(point_mapping_router)
     app.include_router(point_tree_router)

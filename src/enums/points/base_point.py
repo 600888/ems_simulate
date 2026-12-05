@@ -5,6 +5,7 @@
 
 import builtins
 from collections import deque
+from datetime import UTC, datetime
 
 from blinker import Signal
 
@@ -75,7 +76,8 @@ class BasePoint:
         self.related_value: dict[int, int] | None = None
         self.value_changed = Signal()
         self.is_signed = False
-        self.is_valid: bool | None = None  # 数据是否有效（None:未知, True:成功, False:失败）
+        self._is_valid: bool | None = None
+        self.last_sample_at: datetime | None = None
         self.is_locked_by_mapping = False  # 是否被映射锁定（如果为True，则模拟器不应修改此值）
 
         # 变更追溯（默认关闭，由设备配置或测点开关启用）
@@ -99,6 +101,16 @@ class BasePoint:
         ]
 
     # ===== 属性访问器 =====
+
+    @property
+    def is_valid(self) -> bool | None:
+        return self._is_valid
+
+    @is_valid.setter
+    def is_valid(self, valid: bool | None) -> None:
+        if valid is True:
+            self.last_sample_at = datetime.now(UTC)
+        self._is_valid = valid
 
     @property
     def rtu_addr(self) -> int:

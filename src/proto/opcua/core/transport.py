@@ -313,6 +313,11 @@ class UaClientCore:
     async def create_subscription(self, config: dict, callback) -> dict:
         if not self.running:
             raise RuntimeError("OPC UA 客户端尚未连接")
+        if not self._namespace_indexes:
+            # Resolve cached monitoring samples by URI even for subscriptions configured with a numeric namespace.
+            with suppress(Exception):
+                namespaces = await self._client.get_namespace_array()
+                self._namespace_indexes.update({uri: index for index, uri in enumerate(namespaces)})
         parameters = ua.CreateSubscriptionParameters(
             RequestedPublishingInterval=config["publishing_interval_ms"],
             RequestedLifetimeCount=config["lifetime_count"],
@@ -464,13 +469,20 @@ class UaClientCore:
     async def resolve_node_id(self, namespace_uri: str, node_id: str) -> str:
         if not self.running or self._client is None:
             raise RuntimeError("OPC UA 客户端尚未连接")
-        parsed = self._node(node_id).nodeid
         if namespace_uri not in self._namespace_indexes:
             try:
                 self._namespace_indexes[namespace_uri] = await self._client.get_namespace_index(namespace_uri)
             except ValueError as exc:
                 raise ValueError(f"远端服务器未声明命名空间 URI: {namespace_uri}") from exc
+        parsed = self._node(node_id).nodeid
         return ua.NodeId(parsed.Identifier, self._namespace_indexes[namespace_uri], parsed.NodeIdType).to_string()
+
+    def cached_node_id(self, namespace_uri: str, node_id: str) -> str | None:
+        index = self._namespace_indexes.get(namespace_uri)
+        if index is None:
+            return None
+        parsed = ua.NodeId.from_string(node_id)
+        return ua.NodeId(parsed.Identifier, index, parsed.NodeIdType).to_string()
 
     @observed("Read")
     async def read(self, node_id: str) -> dict[str, Any]:

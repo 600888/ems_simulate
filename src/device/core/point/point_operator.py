@@ -199,7 +199,8 @@ class PointOperator:
                     protocol_detail = getattr(self._handler, "last_error", None)
                     detail = f": {protocol_detail}" if protocol_detail else "，请检查配置或物理连接"
                     raise ValueError(f"测点 {point_code} 协议写入失败{detail}")
-                # self._log.debug(f"测点 {point_code} 写入成功: {real_value}")
+                if not isinstance(self._handler, ClientHandler):
+                    point.is_valid = True
                 return result
             else:
                 raise SystemError(f"测点 {point_code} 协议处理器未配置，无法写入")
@@ -255,6 +256,8 @@ class PointOperator:
                     detail = f": {protocol_detail}" if protocol_detail else "，请检查配置或物理连接"
                     self._log.error(f"测点 {point_code} 协议写入失败{detail}")
                     raise ValueError(f"测点 {point_code} 协议写入失败{detail}")
+                if not isinstance(self._handler, ClientHandler):
+                    point.is_valid = True
                 self._log.info(f"测点 {point_code} 写入成功: {real_value}")
                 return result
             else:
