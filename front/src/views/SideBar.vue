@@ -18,6 +18,7 @@
 
       <!-- 2. 操作按钮组 -->
       <SideNavActions
+        v-if="!deviceStartupBlocked"
         :is-collapse="sidebarDisplayCollapsed"
         @add-device="showAddDeviceDialog"
         @add-group="() => showAddGroupDialog()"
@@ -25,6 +26,7 @@
 
       <!-- 3. 设备组树形菜单 -->
       <SideNavTree
+        v-if="!deviceStartupBlocked"
         :key="treeKey"
         :tree-data="treeData"
         :tree-props="treeProps"
@@ -44,6 +46,7 @@
 
       <!-- 4. 未分组设备 -->
       <SideNavUngrouped
+        v-if="!deviceStartupBlocked"
         :ungrouped-devices="ungroupedDevices"
         :iec61850-map="protocolUngroupedMap as any"
         :expanded="ungroupedExpanded"
@@ -169,6 +172,7 @@ import {
 import { useIec61850Tree, type TreeNode } from "@/composables";
 import { useSidebarRefresh } from "@/composables";
 import { effectiveViewportWidth } from "@/composables/useAppSettings";
+import { deviceStartupBlocked } from "@/composables/backendStartup";
 import { buildDlt645Children } from "@/components/layout/dlt645Tree";
 
 const router = useRouter();
@@ -1092,24 +1096,32 @@ const toggleUngrouped = () => {
   ungroupedExpanded.value = !ungroupedExpanded.value;
 };
 
-onMounted(async () => {
+onMounted(() => {
   const storedSidebarWidth = Number(
     localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY),
   );
   if (Number.isFinite(storedSidebarWidth) && storedSidebarWidth > 0) {
     setSidebarWidth(storedSidebarWidth, false);
   }
-  await fetchDeviceGroupTree();
-  // 检查是否有添加设备后的待导航设备
-  const pendingDevice = localStorage.getItem("_pendingDevice");
-  if (pendingDevice) {
-    localStorage.removeItem("_pendingDevice");
-    // 静态 route '/device/:deviceName' 已存在，直接 push 即可
-    router.push(`/device/${pendingDevice}`);
-  }
   const collapsed = localStorage.getItem("isCollapse");
   if (collapsed) isCollapse.value = collapsed === "true";
 });
+
+watch(
+  deviceStartupBlocked,
+  async (blocked) => {
+    if (blocked) return;
+    await fetchDeviceGroupTree();
+    // 检查是否有添加设备后的待导航设备
+    const pendingDevice = localStorage.getItem("_pendingDevice");
+    if (pendingDevice) {
+      localStorage.removeItem("_pendingDevice");
+      // 静态 route '/device/:deviceName' 已存在，直接 push 即可
+      router.push(`/device/${pendingDevice}`);
+    }
+  },
+  { immediate: true },
+);
 
 onUnmounted(stopSidebarResize);
 
@@ -1128,6 +1140,7 @@ watch(
 
 // 监听侧边栏刷新触发（如 IEC61850 客户端连接成功）
 watch(refreshCounter, () => {
+  if (deviceStartupBlocked.value) return;
   // 清除结构缓存，强制从后端重新获取最新 IEC61850 结构数据
   invalidateStructureCache();
   fetchDeviceGroupTree();

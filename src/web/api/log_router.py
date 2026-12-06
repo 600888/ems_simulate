@@ -148,7 +148,7 @@ async def list_log_modules():
 
 
 @log_router.get("/error-count", response_model=BaseResponse)
-async def count_error_logs():
+def count_error_logs():
     """统计自上次重置后所有模块日志中 ERROR 级别的日志条数"""
     total_errors = 0
     for filename in MODULE_LOG_FILES.values():

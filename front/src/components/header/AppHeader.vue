@@ -21,6 +21,7 @@
         <button
           type="button"
           class="icon-link clickable device-management-button"
+          :disabled="deviceStartupBlocked"
           :aria-label="t('deviceManagement.title')"
           @click="emit('open-device-management')"
         >
@@ -87,6 +88,7 @@
         :size="24"
         class="icon-link clickable"
         :title="t('header.settings')"
+        :aria-disabled="deviceStartupBlocked"
         @click="openSettings"
       >
         <Setting />
@@ -128,6 +130,7 @@ const sidebarDisplayCollapsed = computed(() =>
 const props = withDefaults(
   defineProps<{
     logErrorCount?: number;
+    deviceStartupBlocked?: boolean;
   }>(),
   {
     logErrorCount: 0,
@@ -145,6 +148,7 @@ const route = useRoute();
 const breadList = ref<any[]>([]);
 
 const openSettings = () => {
+  if (props.deviceStartupBlocked) return;
   emit("open-settings");
 };
 

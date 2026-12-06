@@ -101,10 +101,27 @@ export async function saveDownload(
   return true;
 }
 
-/** 检查后端服务状态 */
+export interface DeviceLoadProgress {
+  total: number;
+  completed: number;
+  current_device: string | null;
+  failed: number;
+}
+
+export interface BackendHealth {
+  status: "initializing" | "failed" | "ok" | "busy";
+  device_initialization: DeviceLoadProgress | null;
+}
+
+interface BackendStatus {
+  online: boolean;
+  health?: BackendHealth;
+}
+
+/** 检查 Web 服务是否在线，并读取设备初始化进度。 */
 export async function checkBackendStatus(
   backendUrl?: string,
-): Promise<boolean> {
+): Promise<BackendStatus> {
   // Web 页面通过当前站点访问后端；远程服务器的 IP、域名和 HTTPS
   // 也必须保留，不能回退到浏览器所在电脑的回环地址。
   // 桌面端继续区分后端页面与 Tauri 自身的页面 origin。
@@ -119,7 +136,7 @@ export async function checkBackendStatus(
     backendUrl?.replace(/\/+$/, "") ||
     (usePageOrigin ? window.location.origin : "http://127.0.0.1:8991");
 
-  const probeHealth = async (): Promise<boolean> => {
+  const probeHealth = async (): Promise<BackendStatus> => {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 2000);
     try {
@@ -127,9 +144,11 @@ export async function checkBackendStatus(
         cache: "no-store",
         signal: controller.signal,
       });
-      return resp.ok;
+      if (!resp.ok) return { online: false };
+      const body = await resp.json().catch(() => undefined);
+      return { online: true, health: body?.data };
     } catch {
-      return false;
+      return { online: false };
     } finally {
       window.clearTimeout(timeout);
     }
@@ -139,11 +158,11 @@ export async function checkBackendStatus(
 
   // 桌面端同时参考 HTTP 健康接口和 Rust 进程状态。任一确认服务正常
   // 即显示运行中，避免过期进程句柄造成误报；连续失败保护仍由 Rust 负责。
-  const [healthOk, managedProcessOk] = await Promise.all([
+  const [status, managedProcessOk] = await Promise.all([
     probeHealth(),
     invoke<boolean>("is_backend_ready").catch(() => false),
   ]);
-  return healthOk || managedProcessOk;
+  return { ...status, online: status.online || managedProcessOk };
 }
 
 /** 获取应用配置 */

@@ -1,5 +1,7 @@
 import asyncio
+from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import dataclass
 import json
 import os.path
 import threading
@@ -21,10 +23,19 @@ from src.enums.modbus_def import ProtocolType, get_protocol_type_by_value
 from src.log import log
 
 
+@dataclass(frozen=True)
+class DeviceLoadProgress:
+    total: int
+    completed: int = 0
+    current_device: str | None = None
+    failed: int = 0
+
+
 class DeviceController:
     config_json_path = os.path.join(CONFIG_JSON_DIR, "config.json")
 
-    def __init__(self):
+    def __init__(self, on_load_progress: Callable[[DeviceLoadProgress], None] | None = None):
+        self._on_load_progress = on_load_progress
         # 指定列表类型为ModbusServer
         self.device_list: list[Device] = []
         # 当前选中的ModbusServer
@@ -130,6 +141,10 @@ class DeviceController:
         """在线程中导入数据库设备，避免阻塞 FastAPI 事件循环。"""
         await asyncio.to_thread(self._import_device_from_db)
 
+    def _report_load_progress(self, progress: DeviceLoadProgress) -> None:
+        if self._on_load_progress is not None:
+            self._on_load_progress(progress)
+
     def _import_device_from_db(self):
         try:
             channel_list = ChannelService.get_all_channels()
@@ -221,24 +236,23 @@ class DeviceController:
 
                 return general_device, is_energy_meter
 
-            results = []
-            for channel in channel_list:
+            total = len(channel_list)
+            failed = 0
+            for completed, channel in enumerate(channel_list):
+                name = channel.get("name") or channel.get("code") or str(channel["id"])
+                self._report_load_progress(DeviceLoadProgress(total, completed, name, failed))
                 try:
-                    results.append(_build_device(channel))
+                    general_device, is_energy_meter = _build_device(channel)
                 except Exception as exc:
-                    results.append(exc)
-
-            # 收集结果
-            for result in results:
-                if isinstance(result, Exception):
-                    log.error(f"创建设备失败: {result}")
+                    failed += 1
+                    log.error(f"创建设备 {name} 失败: {exc}")
                     continue
-                general_device, is_energy_meter = result
                 if general_device is not None:
                     self.device_list.append(general_device)
                     self.device_map[general_device.name] = general_device
                     if is_energy_meter:
                         self.enerey_meter = general_device
+            self._report_load_progress(DeviceLoadProgress(total, total, failed=failed))
 
             # 所有设备创建完成后，设置提供者（此时可以安全地解析跨设备依赖）
             from src.data.service.point_mapping_service import PointMappingService
@@ -260,8 +274,10 @@ class DeviceController:
             try:
                 with open(file_path, encoding="utf-8") as f:
                     data = json.load(f)
-                    for device in data:
+                    for completed, device in enumerate(data):
                         device_id = device["id"]
+                        name = str(device.get("name") or device_id)
+                        self._report_load_progress(DeviceLoadProgress(len(data), completed, name))
                         device["type"]
                         protocol_type = get_protocol_type_by_value(device["protocol_type"])
                         default_status = device["default_status"]
@@ -286,9 +302,11 @@ class DeviceController:
                 mappings = PointMappingService.get_all_mappings()
                 for device in self.device_list:
                     device.set_device_provider(self, mappings)
+                self._report_load_progress(DeviceLoadProgress(len(data), len(data)))
 
             except Exception as e:
                 log.error(f"通过csv文件导入设备配置文件失败: {e}")
+                raise
 
     # 读取配置文件创建设备
     async def import_device(self):
@@ -336,8 +354,8 @@ _device_controller_init_task: asyncio.Task[DeviceController] | None = None
 _device_controller_guard = threading.Lock()
 
 
-async def _create_device_controller() -> DeviceController:
-    controller = DeviceController()
+async def _create_device_controller(on_load_progress: Callable[[DeviceLoadProgress], None] | None) -> DeviceController:
+    controller = DeviceController(on_load_progress)
     try:
         await controller.import_device()
     except BaseException:
@@ -347,7 +365,9 @@ async def _create_device_controller() -> DeviceController:
     return controller
 
 
-async def get_device_controller() -> DeviceController:
+async def get_device_controller(
+    on_load_progress: Callable[[DeviceLoadProgress], None] | None = None,
+) -> DeviceController:
     """获取已初始化控制器；并发调用只执行一次初始化。"""
     global device_controller, _device_controller_init_task
 
@@ -372,7 +392,10 @@ async def get_device_controller() -> DeviceController:
         if device_controller is not None:
             return device_controller
         if task is None:
-            task = loop.create_task(_create_device_controller(), name="device-controller-initialization")
+            task = loop.create_task(
+                _create_device_controller(on_load_progress),
+                name="device-controller-initialization",
+            )
             _device_controller_init_task = task
 
     try:

@@ -56,21 +56,83 @@ def test_database_device_import_does_not_block_event_loop(monkeypatch):
     asyncio.run(scenario())
 
 
-def test_failed_background_initialization_stays_unhealthy(monkeypatch):
+def test_failed_background_initialization_keeps_web_online(monkeypatch):
     app_module = import_module("src.web.app")
     application = FastAPI()
     application.state.initialized = False
     application.state.initialization_error = None
 
-    async def failing_controller():
+    async def failing_controller(_application):
         raise RuntimeError("broken startup")
 
     monkeypatch.setattr(app_module, "_init_device_controller", failing_controller)
 
-    asyncio.run(app_module._background_init(application))
+    async def scenario():
+        await app_module._background_init(application)
+        health = await app_module.health_check(SimpleNamespace(app=application))
+        assert health["data"]["status"] == "failed"
+
+    asyncio.run(scenario())
 
     assert application.state.initialized is False
     assert isinstance(application.state.initialization_error, RuntimeError)
+
+
+def test_health_reports_current_device_while_database_import_is_running(monkeypatch):
+    app_module = import_module("src.web.app")
+    application = FastAPI()
+    building_second_device = threading.Event()
+    release_worker = threading.Event()
+    channels = [
+        {"id": 1, "name": "First device", "code": "first", "protocol_type": 1, "conn_type": 1},
+        {"id": 2, "name": "Second device", "code": "second", "protocol_type": 1, "conn_type": 1},
+    ]
+
+    def build_device(builder, device_id, **_kwargs):
+        if device_id == 2:
+            building_second_device.set()
+            assert release_worker.wait(timeout=5)
+            raise RuntimeError("Device configuration is invalid")
+        return builder.general_device
+
+    monkeypatch.setattr(controller_module.ChannelService, "get_all_channels", lambda: channels)
+    monkeypatch.setattr(controller_module.ChannelConfigurationService, "get_protocol_params", lambda *_: {"values": {}})
+    monkeypatch.setattr(controller_module.ChannelConfigurationService, "get_runtime_security", lambda *_: {})
+    monkeypatch.setattr(controller_module.GeneralDeviceBuilder, "makeGeneralDevice", build_device)
+    monkeypatch.setattr(controller_module.Config, "data_source", controller_module.DataSource.Db)
+    monkeypatch.setattr(controller_module, "device_controller", None)
+    monkeypatch.setattr(controller_module, "_device_controller_init_task", None)
+
+    async def scenario():
+        request = SimpleNamespace(app=application)
+        init_task = asyncio.create_task(app_module._init_device_controller(application))
+        try:
+            assert await asyncio.to_thread(building_second_device.wait, 3)
+            assert not init_task.done()
+            health = await app_module.health_check(request)
+            assert health["data"]["status"] == "initializing"
+            assert health["data"]["device_initialization"] == {
+                "completed": 1,
+                "total": 2,
+                "current_device": "Second device",
+                "failed": 0,
+            }
+        finally:
+            release_worker.set()
+            controller = await init_task
+            loaded_devices = controller.get_device_name_list()
+            await controller_module.shutdown_device_controller()
+
+        health = await app_module.health_check(request)
+        assert health["data"]["device_initialization"] == {
+            "completed": 2,
+            "total": 2,
+            "current_device": None,
+            "failed": 1,
+        }
+        assert loaded_devices == ["First device"]
+
+    asyncio.run(scenario())
 
 
 def test_lifespan_tracks_initialization_and_always_shuts_down(monkeypatch):

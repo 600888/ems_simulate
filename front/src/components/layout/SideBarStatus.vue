@@ -1,11 +1,36 @@
 <template>
   <div class="sidebar-status" :class="{ collapsed: isCollapse }">
-    <div class="status-indicator" :class="statusClass">
+    <div
+      v-if="!isHealthy || (!initializing && !initializationFailed)"
+      class="status-indicator"
+      :class="statusClass"
+      :title="statusText"
+    >
       <span class="status-dot"></span>
       <span class="status-label" v-if="!isCollapse">{{ statusText }}</span>
     </div>
+    <div v-if="progressText" class="startup-progress" :title="progressText">
+      <span v-if="!isCollapse" class="startup-label" role="status">{{
+        progressText
+      }}</span>
+      <el-progress
+        v-if="initializing"
+        :aria-label="progressText"
+        :percentage="percentage"
+        :indeterminate="!progress?.total"
+        :show-text="false"
+        :stroke-width="4"
+      />
+      <el-icon
+        v-else-if="isCollapse"
+        class="startup-warning"
+        :aria-label="progressText"
+      >
+        <WarningFilled />
+      </el-icon>
+    </div>
     <el-button
-      v-if="!isHealthy && !isCollapse"
+      v-if="canRestart && !isCollapse"
       class="restart-btn"
       size="small"
       :loading="restarting"
@@ -14,7 +39,7 @@
       {{ $t("sidebar.restartBackend") }}
     </el-button>
     <el-tooltip
-      v-else-if="!isHealthy && isCollapse"
+      v-else-if="canRestart && isCollapse"
       :content="$t('sidebar.restartBackend')"
       placement="right"
     >
@@ -32,14 +57,15 @@
 
 <script lang="ts" setup>
 import { ref, computed, onMounted, onUnmounted } from "vue";
-import { Refresh } from "@element-plus/icons-vue";
+import { Refresh, WarningFilled } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import { showError, showErrorOnce } from "@/api/http";
 import { isTauri, checkBackendStatus, restartBackend } from "@/utils/tauri";
 import { useI18n } from "vue-i18n";
 import { isAutoRefreshPaused } from "@/composables/autoRefreshGate";
+import { backendHealth } from "@/composables/backendStartup";
 
-const props = defineProps<{
+defineProps<{
   isCollapse: boolean;
 }>();
 
@@ -47,9 +73,47 @@ const { t } = useI18n();
 const isHealthy = ref(false);
 const restarting = ref(false);
 const checking = ref(false);
-let timer: ReturnType<typeof setInterval> | null = null;
+let timer: ReturnType<typeof setTimeout> | undefined;
+let stopped = false;
+let statusRevision = 0;
 let consecutiveFailures = 0;
 const FAILURE_THRESHOLD = 3;
+const initializing = computed(
+  () => backendHealth.value?.status === "initializing",
+);
+const initializationFailed = computed(
+  () => backendHealth.value?.status === "failed",
+);
+const progress = computed(() => backendHealth.value?.device_initialization);
+const canRestart = computed(
+  () =>
+    restarting.value ||
+    initializationFailed.value ||
+    (!isHealthy.value && backendHealth.value !== undefined),
+);
+const percentage = computed(() => {
+  const current = progress.value;
+  return current?.total
+    ? Math.round((current.completed / current.total) * 100)
+    : 0;
+});
+const progressText = computed(() => {
+  if (!isHealthy.value) return "";
+  if (initializationFailed.value) return t("sidebar.deviceLoadFailed");
+  const current = progress.value;
+  if (initializing.value) {
+    return current?.current_device
+      ? t("sidebar.loadingDevice", {
+          name: current.current_device,
+          current: current.completed + 1,
+          total: current.total,
+        })
+      : t("sidebar.loadingDevices");
+  }
+  return current?.failed
+    ? t("sidebar.devicesSkipped", { count: current.failed })
+    : "";
+});
 
 const statusClass = computed(() => ({
   healthy: isHealthy.value,
@@ -58,51 +122,58 @@ const statusClass = computed(() => ({
 
 const statusText = computed(() => {
   if (checking.value && !isHealthy.value) return t("sidebar.checking");
-  return isHealthy.value ? t("sidebar.backendHealthy") : t("sidebar.backendDown");
+  return isHealthy.value
+    ? t("sidebar.backendHealthy")
+    : t("sidebar.backendDown");
 });
 
 const doHealthCheck = async () => {
-  if (checking.value) return;
-  // 导入文件期间跳过健康检查，避免控制台刷满连接错误
-  if (isAutoRefreshPaused.value) return;
-  checking.value = true;
-  try {
-    const ok = await checkBackendStatus();
-    if (ok) {
+  if (!restarting.value && !isAutoRefreshPaused.value) {
+    const revision = statusRevision;
+    checking.value = true;
+    const status = await checkBackendStatus();
+    checking.value = false;
+    if (stopped) return;
+    if (revision === statusRevision && status.online) {
       consecutiveFailures = 0;
       isHealthy.value = true;
-    } else {
+      if (status.health || backendHealth.value === undefined) {
+        backendHealth.value = status.health ?? null;
+      }
+    } else if (revision === statusRevision) {
       consecutiveFailures++;
       if (consecutiveFailures >= FAILURE_THRESHOLD) {
         isHealthy.value = false;
       }
+      if (backendHealth.value === undefined) backendHealth.value = null;
     }
-  } catch {
-    consecutiveFailures++;
-    if (consecutiveFailures >= FAILURE_THRESHOLD) {
-      isHealthy.value = false;
-    }
-  } finally {
-    checking.value = false;
+  }
+  if (!stopped) {
+    timer = setTimeout(
+      doHealthCheck,
+      initializing.value || restarting.value ? 1000 : 5000,
+    );
   }
 };
 
 const handleRestart = async () => {
   if (restarting.value) return;
+  if (!isTauri()) {
+    ElMessage.warning(t("sidebar.restartUnavailable"));
+    return;
+  }
   restarting.value = true;
   isHealthy.value = false;
+  statusRevision++;
+  backendHealth.value = undefined;
   try {
-    if (!isTauri()) {
-      ElMessage.warning(t("sidebar.restartUnavailable"));
-      return;
-    }
-
     await restartBackend();
     // Rust 已等待健康检查成功；前端再确认一次，确保状态栏与实际服务一致。
-    const ok = await checkBackendStatus();
-    isHealthy.value = ok;
-    consecutiveFailures = ok ? 0 : FAILURE_THRESHOLD;
-    if (ok) {
+    const status = await checkBackendStatus();
+    isHealthy.value = status.online;
+    backendHealth.value = status.health ?? (status.online ? null : undefined);
+    consecutiveFailures = status.online ? 0 : FAILURE_THRESHOLD;
+    if (status.online && status.health?.status !== "failed") {
       ElMessage.success(t("sidebar.restartSuccess"));
     } else {
       showErrorOnce(t("sidebar.restartFailed"));
@@ -116,13 +187,11 @@ const handleRestart = async () => {
   }
 };
 
-onMounted(() => {
-  doHealthCheck();
-  timer = setInterval(doHealthCheck, 5000);
-});
+onMounted(doHealthCheck);
 
 onUnmounted(() => {
-  if (timer) clearInterval(timer);
+  stopped = true;
+  clearTimeout(timer);
 });
 </script>
 
@@ -200,6 +269,35 @@ onUnmounted(() => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.startup-progress {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+
+  .collapsed & {
+    width: 100%;
+    max-width: 32px;
+    justify-items: center;
+
+    :deep(.el-progress) {
+      width: 100%;
+    }
+  }
+}
+
+.startup-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.startup-warning {
+  color: var(--el-color-warning);
 }
 
 .restart-btn {

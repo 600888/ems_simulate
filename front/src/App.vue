@@ -27,6 +27,7 @@ import {
 } from "@/composables/useAppSettings";
 import { visitedViews } from "@/store/tagsView";
 import { getLogErrorCount, resetLogErrorCount } from "@/api/logApi";
+import { deviceStartupBlocked } from "@/composables/backendStartup";
 import zhCn from "element-plus/es/locale/lang/zh-cn";
 import en from "element-plus/es/locale/lang/en";
 
@@ -150,13 +151,17 @@ async function fetchLogErrorCount() {
               @open-logs="openLogs"
               @open-device-management="openDeviceManagement"
               :log-error-count="logErrorCount"
+              :device-startup-blocked="deviceStartupBlocked"
             />
             <!-- 标签页 -->
             <TagsView />
             <el-main class="main-content">
               <el-scrollbar view-class="app-scrollbar-view">
                 <div class="app-view-container">
-                  <router-view v-slot="{ Component, route }">
+                  <router-view
+                    v-if="!deviceStartupBlocked"
+                    v-slot="{ Component, route }"
+                  >
                     <keep-alive>
                       <component :is="Component" :key="route.fullPath" />
                     </keep-alive>
@@ -179,7 +184,7 @@ async function fetchLogErrorCount() {
         :close-on-click-modal="true"
         class="settings-dialog"
       >
-        <SettingsView />
+        <SettingsView v-if="!deviceStartupBlocked" />
       </el-dialog>
 
       <!-- 日志查看器 -->
@@ -195,7 +200,7 @@ async function fetchLogErrorCount() {
 
       <LogViewerDialog v-model:visible="logVisible" />
       <DeviceManagementDialog
-        v-if="deviceManagementMounted"
+        v-if="deviceManagementMounted && !deviceStartupBlocked"
         v-model:visible="deviceManagementVisible"
       />
     </template>

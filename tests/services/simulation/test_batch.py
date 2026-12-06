@@ -2,18 +2,17 @@ from types import SimpleNamespace
 
 from src.device.simulator.simulation_controller import SimulationController
 from src.enums.modbus_def import ProtocolType
+from src.enums.point_data import SimulateMethod
 from src.enums.points.yx import Yx
 from src.proto.iec61850 import iec61850_server as server_module
 
 
-def test_iec61850_simulation_commits_changed_points_as_one_batch():
-    controller = None
+def test_iec61850_simulation_commits_changed_points_as_one_batch(monkeypatch):
     batches = []
 
     class BatchHandler:
         def write_values_batch(self, values):
             batches.append(list(values))
-            controller._stop_event.set()
             return True
 
     device = SimpleNamespace(
@@ -29,10 +28,11 @@ def test_iec61850_simulation_commits_changed_points_as_one_batch():
 
     first = Yx(code="first", address="LD0/GGIO1.Ind1.stVal", value=0, fc="ST")
     second = Yx(code="second", address="LD0/GGIO1.Ind2.stVal", value=0, fc="ST")
-    controller.points = {
-        first: SimpleNamespace(point=first, is_running=True, simulate=lambda: setattr(first, "value", 1)),
-        second: SimpleNamespace(point=second, is_running=True, simulate=lambda: setattr(second, "value", 1)),
-    }
+    for point in (first, second):
+        controller.add_point(point, SimulateMethod.FixedValue, step=1, is_running=True)
+        controller.points[point].fixed_value = 1
+
+    monkeypatch.setattr(controller._stop_event, "wait", lambda _timeout: controller._stop_event.set())
 
     controller._run_simulation()
 

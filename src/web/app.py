@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from datetime import UTC
 import time
 
@@ -36,7 +37,12 @@ from src.web.log import log
 async def initialization_guard(request: Request, call_next):
     """Wait for background startup before serving APIs that need runtime state."""
     path = request.url.path
-    if request.method == "OPTIONS" or path == "/api/health" or not path.startswith("/api/"):
+    if (
+        request.method == "OPTIONS"
+        or path in ("/api/health", "/api/network-interfaces")
+        or path.startswith(("/api/logs/", "/api/tools/", "/api/network-interfaces/"))
+        or not path.startswith("/api/")
+    ):
         return await call_next(request)
 
     application = request.app
@@ -70,6 +76,7 @@ async def lifespan(application: FastAPI):
     """托管后台初始化，并在应用退出时统一释放资源。"""
     application.state.initialized = False
     application.state.initialization_error = None
+    application.state.device_load_progress = None
     application.state.monitoring_trends = MonitoringTrendHistory()
     init_task = asyncio.create_task(
         _background_init(application),
@@ -153,6 +160,7 @@ def create_app():
     # 初始化应用状态
     app.state.initialized = False
     app.state.initialization_error = None
+    app.state.device_load_progress = None
     app.state.init_task = None
     app.state.device_controller = None
     app.state.goose_manager = None
@@ -167,17 +175,11 @@ app = create_app()
 
 @app.get("/api/health")
 async def health_check(request: Request):
-    """
-    健康检查端点 - 供 Tauri 桌面客户端检测后端服务是否就绪
-    返回后端服务状态、版本信息和数据库连接状态
-
-    状态区分:
-    - initialized=False: 服务已启动但设备初始化尚未完成（返回 503）
-    - initialized=True: 服务完全就绪（返回 200）
-    """
+    """HTTP 200 表示 Web 服务可访问，设备初始化状态通过响应数据报告。"""
     application = request.app
     initialized = getattr(application.state, "initialized", False)
     initialization_error = getattr(application.state, "initialization_error", None)
+    progress = getattr(application.state, "device_load_progress", None)
 
     health_data = {
         "status": "ok" if initialized else ("failed" if initialization_error else "initializing"),
@@ -186,6 +188,7 @@ async def health_check(request: Request):
         "timestamp": None,
         "busy": False,
         "active_operations": [],
+        "device_initialization": asdict(progress) if progress is not None else None,
     }
     try:
         from datetime import datetime
@@ -204,7 +207,7 @@ async def health_check(request: Request):
 
     # Busy is a healthy state. Expose long-running IEC61850 work separately so
     # clients and diagnostics do not confuse load with process failure.
-    controller = getattr(application.state, "device_controller", None)
+    controller = getattr(application.state, "device_controller", None) if initialized else None
     if controller is not None:
         for device in tuple(getattr(controller, "device_list", ())):
             get_progress = getattr(device, "get_iec61850_connect_progress", None)
@@ -226,21 +229,19 @@ async def health_check(request: Request):
         if health_data["busy"]:
             health_data["status"] = "busy"
 
-    if not initialized:
-        message = "服务初始化失败，请查看后端日志" if initialization_error else "服务初始化中，请稍后"
-        return JSONResponse(
-            status_code=503,
-            content=BaseResponse(code=503, message=message, data=health_data).model_dump(),
-        )
-
     return BaseResponse(code=Code.SUCCESS, message="服务正常", data=health_data).model_dump()
 
 
-async def _init_device_controller():
+async def _init_device_controller(application: FastAPI):
     """后台初始化设备控制器"""
-    from src.device_controller import get_device_controller
+    from src.device_controller import DeviceLoadProgress, get_device_controller
 
-    return await get_device_controller()
+    loop = asyncio.get_running_loop()
+
+    def report_progress(progress: DeviceLoadProgress) -> None:
+        loop.call_soon_threadsafe(setattr, application.state, "device_load_progress", progress)
+
+    return await get_device_controller(report_progress)
 
 
 async def _init_goose_manager():
@@ -260,7 +261,7 @@ async def _init_goose_manager():
 async def _background_init(application: FastAPI):
     """后台初始化：设备控制器 + GOOSE 管理器
 
-    不阻塞 uvicorn 端口监听，Tauri 通过 /api/health 检测初始化状态
+    Web 可在后台任务运行期间提供静态界面和设备加载进度。
     """
 
     t0 = time.perf_counter()
@@ -272,8 +273,7 @@ async def _background_init(application: FastAPI):
         await asyncio.to_thread(connection_persistence.start)
 
         # 1. 初始化设备控制器
-        device_controller = await _init_device_controller()
-        application.state.device_controller = device_controller
+        device_controller = await _init_device_controller(application)
         log.info(
             f"设备控制器初始化完成 ({len(device_controller.device_list)} 个设备), 耗时 {time.perf_counter() - t0:.2f}s"
         )
@@ -283,6 +283,7 @@ async def _background_init(application: FastAPI):
         application.state.monitoring_trends.start(device_controller)
 
         # 3. 标记初始化完成
+        application.state.device_controller = device_controller
         application.state.initialized = True
         application.state.initialization_error = None
         log.info(f"后台初始化全部完成, 总耗时 {time.perf_counter() - t0:.2f}s")
