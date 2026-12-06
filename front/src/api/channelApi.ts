@@ -3,6 +3,10 @@
  */
 
 import { instance, requestApi } from "./http";
+import {
+  submitPointImport,
+  type PointImportProgressListener,
+} from "./pointImportApi";
 import { CHANNEL_API, HTTP_TIMEOUT_IEC61850_DATASET_READ } from "@/constants";
 import type {
   ChannelCreateRequest,
@@ -311,32 +315,25 @@ export async function createChannel(
 export async function importPoints(
   channelId: number,
   file: File,
+  onProgress?: PointImportProgressListener,
 ): Promise<PointImportResult> {
-  try {
-    const formData = new FormData();
-    formData.append("channel_id", channelId.toString());
-    formData.append("file", file);
-    const response = await instance.post(CHANNEL_API.IMPORT_POINTS, formData, {
-      headers: { "Content-Type": "multipart/form-data" },
-    });
-    return response.data.data;
-  } catch (error) {
-    console.error("Error importing points:", error);
-    throw error;
-  }
+  const formData = new FormData();
+  formData.append("channel_id", channelId.toString());
+  formData.append("file", file);
+  return submitPointImport(CHANNEL_API.IMPORT_POINTS, formData, onProgress);
 }
 
 export async function importDlt645StandardPoints(
   channelId: number,
+  onProgress?: PointImportProgressListener,
 ): Promise<PointImportResult> {
   const formData = new FormData();
   formData.append("channel_id", channelId.toString());
-  const response = await instance.post(
+  return submitPointImport(
     CHANNEL_API.IMPORT_DLT645_STANDARD_POINTS,
     formData,
-    { headers: { "Content-Type": "multipart/form-data" }, timeout: 120000 },
+    onProgress,
   );
-  return response.data.data;
 }
 
 /** 预览 ICD/SCD/CID 文件（只解析不保存） */

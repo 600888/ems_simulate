@@ -5,9 +5,10 @@ from collections import defaultdict
 from functools import wraps
 from io import BytesIO
 import json
+from typing import Annotated
 
 from dlt698.errors import Dlt698Error
-from fastapi import APIRouter, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Form, HTTPException, Request, UploadFile
 from fastapi.routing import APIRoute
 from openpyxl import load_workbook
 
@@ -28,6 +29,7 @@ from src.proto.dlt698.schema import (
 from src.web.api.channel.helpers import reload_device_instance
 from src.web.api.exceptions import ConflictError, NotFoundError, ServiceUnavailableError, ValidationError
 from src.web.api.schemas import BaseResponse
+from src.web.point_import_tasks import ImportProgress, submit_point_import
 
 
 class Dlt698Route(APIRoute):
@@ -158,7 +160,9 @@ async def persist_points(channel_id, body, request, original=None):
 
 
 @router.post("/points/import")
-async def import_points(channel_id: int, request: Request, file: UploadFile):
+async def import_points(
+    channel_id: int, request: Request, file: UploadFile, background: Annotated[bool, Form()] = False
+):
     if not file.filename or not file.filename.lower().endswith(".xlsx"):
         raise ValidationError("请使用 .xlsx，initial_value 列填写有类型的 Data JSON")
     content = await file.read(5 * 1024 * 1024 + 1)
@@ -196,10 +200,15 @@ async def import_points(channel_id: int, request: Request, file: UploadFile):
         finally:
             workbook.close()
 
-    definitions = await asyncio.to_thread(parse)
-    await persist_points(channel_id, definitions, request)
-    await asyncio.to_thread(ChannelService.update_channel, channel_id, dlt698_point_mode="import")
-    return BaseResponse(data={"count": len(definitions)})
+    async def run(progress: ImportProgress) -> BaseResponse:
+        progress("reading", 5)
+        definitions = await asyncio.to_thread(parse)
+        progress("saving", 65)
+        await persist_points(channel_id, definitions, request)
+        await asyncio.to_thread(ChannelService.update_channel, channel_id, dlt698_point_mode="import")
+        return BaseResponse(data={"count": len(definitions)})
+
+    return await submit_point_import(request, channel_id, run, background=background)
 
 
 @router.post("/points")
@@ -208,13 +217,18 @@ async def add_point(channel_id: int, body: Point, request: Request):
 
 
 @router.post("/points/standard")
-async def import_standard_points(channel_id: int, request: Request):
-    async with _locks[channel_id]:
-        await get_handler(channel_id, request)
-        count = await asyncio.to_thread(Dlt698Service.import_standard_points, channel_id)
-        await asyncio.to_thread(ChannelService.update_channel, channel_id, dlt698_point_mode="standard")
-        await refresh(channel_id, request)
-        return BaseResponse(data={"count": count})
+async def import_standard_points(channel_id: int, request: Request, background: Annotated[bool, Form()] = False):
+    async def run(progress: ImportProgress) -> BaseResponse:
+        async with _locks[channel_id]:
+            await get_handler(channel_id, request)
+            progress("saving", 20)
+            count = await asyncio.to_thread(Dlt698Service.import_standard_points, channel_id)
+            await asyncio.to_thread(ChannelService.update_channel, channel_id, dlt698_point_mode="standard")
+            progress("syncing", 90)
+            await refresh(channel_id, request)
+            return BaseResponse(data={"count": count})
+
+    return await submit_point_import(request, channel_id, run, background=background)
 
 
 @router.put("/points/{code}")

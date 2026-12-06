@@ -510,6 +510,17 @@ export default {
     },
     deviceList: "设备列表",
   },
+  pointImport: {
+    pending: "点表导入任务已提交",
+    reading: "正在读取点表",
+    processing: "正在处理点表",
+    saving: "正在保存点表",
+    syncing: "正在同步设备测点",
+    reconnecting: "正在重新获取导入进度",
+    completed: "点表导入完成",
+    failed: "点表导入失败",
+    rows: "已处理 {completed} / {total} 行",
+  },
   addDevice: {
     titleEdit: "编辑设备",
     titleAdd: "添加设备",

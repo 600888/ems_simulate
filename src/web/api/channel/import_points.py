@@ -7,8 +7,9 @@ ICD/SCD/CID 文件统一导入:
 
 import asyncio
 import os
+from pathlib import Path
 import tempfile
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
 
@@ -20,6 +21,7 @@ from src.web.api.channel.protocol_guards import require_iec61850_channel, requir
 from src.web.api.exceptions import OperationError, ValidationError
 from src.web.api.schemas import BaseResponse
 from src.web.log import log
+from src.web.point_import_tasks import ImportProgress, submit_point_import
 
 router = APIRouter(tags=["channel"])
 ExcelPointImporter: Any = None
@@ -72,7 +74,7 @@ async def _sync_imported_points(request: Request, channel_id: int, *, rebuild: b
         was_running = device.is_protocol_running()
         await reload_device_instance(device_controller, channel_id, is_start=was_running)
     else:
-        device.importDataPointFromChannel(channel_id, device.protocol_type)
+        await asyncio.to_thread(device.importDataPointFromChannel, channel_id, device.protocol_type)
 
 
 def _resolve_goose_import_mode(goose_import_mode: str, auto_create_goose: bool) -> str:
@@ -129,24 +131,21 @@ async def import_points(
     request: Request,
     channel_id: int = Form(...),
     file: UploadFile = File(...),
+    background: Annotated[bool, Form()] = False,
 ):
     """导入 Excel 点表"""
     channel = require_tabular_point_channel(channel_id)
 
-    if not file.filename.endswith((".xlsx", ".xls")):
+    if not file.filename or not file.filename.lower().endswith((".xlsx", ".xls")):
         raise ValidationError("请上传 Excel 文件 (.xlsx 或 .xls)")
 
-    with tempfile.NamedTemporaryFile(
-        delete=False,
-        suffix=".xlsx",
-        dir=get_storage_path("point_table_cache_directory"),
-    ) as tmp:
-        content = await file.read()
-        tmp.write(content)
-        tmp_path = tmp.name
+    content = await file.read()
 
-    try:
-        from src.data.dao.point_dao import PointDao
+    def load(progress: ImportProgress) -> tuple[int, int, int, int]:
+        progress("reading", 5)
+
+        def report_rows(completed: int, total: int) -> None:
+            progress("processing", 10 + 70 * completed // max(1, total), completed, total)
 
         global ExcelPointImporter
         if ExcelPointImporter is None:
@@ -154,13 +153,15 @@ async def import_points(
 
             ExcelPointImporter = _ExcelPointImporter
 
-        deleted_count = PointDao.delete_points_by_channel(channel_id)
-        if deleted_count > 0:
-            log.info(f"重新导入前已删除 {deleted_count} 个旧测点")
+        with tempfile.TemporaryDirectory(dir=get_storage_path("point_table_cache_directory")) as directory:
+            path = Path(directory) / "points.xlsx"
+            path.write_bytes(content)
+            importer = ExcelPointImporter(channel_id=channel_id)
+            return importer.import_from_excel(str(path), on_rows=report_rows)
 
-        importer = ExcelPointImporter(channel_id=channel_id)
-        yc_count, yx_count, yk_count, yt_count = importer.import_from_excel(tmp_path)
-
+    async def run(progress: ImportProgress) -> BaseResponse:
+        yc_count, yx_count, yk_count, yt_count = await asyncio.to_thread(load, progress)
+        progress("syncing", 90)
         try:
             await _sync_imported_points(request, channel_id)
         except Exception as e:
@@ -186,39 +187,50 @@ async def import_points(
                 "total": yc_count + yx_count + yk_count + yt_count,
             },
         )
-    finally:
-        if os.path.exists(tmp_path):
-            os.unlink(tmp_path)
+
+    return await submit_point_import(request, channel_id, run, background=background)
 
 
 @router.post("/import-dlt645-standard-points", response_model=BaseResponse)
-async def import_dlt645_standard_points(request: Request, channel_id: int = Form(...)):
+async def import_dlt645_standard_points(
+    request: Request, channel_id: int = Form(...), background: Annotated[bool, Form()] = False
+):
     """Replace a DLT645 device's points with the library's standard DI table."""
     channel = ChannelService.get_channel_by_id(channel_id)
     if not channel or int(channel.get("protocol_type", -1)) != 3:
         raise ValidationError("标准点表仅适用于 DL/T645-2007 设备")
 
-    from src.tools.dlt645_standard_importer import Dlt645StandardPointImporter
+    async def run(progress: ImportProgress) -> BaseResponse:
+        from src.tools.dlt645_standard_importer import Dlt645StandardPointImporter
 
-    count = await asyncio.to_thread(Dlt645StandardPointImporter(channel_id).import_points)
-    try:
-        await _sync_imported_points(request, channel_id, rebuild=True)
-    except Exception as exc:
-        log.error(f"同步 DLT645 标准点表失败: {exc}")
-        raise OperationError("标准点表已导入，但运行时模型同步失败，请重试或重启设备") from exc
+        progress("saving", 20)
+        count = await asyncio.to_thread(Dlt645StandardPointImporter(channel_id).import_points)
+        progress("syncing", 90)
+        try:
+            await _sync_imported_points(request, channel_id, rebuild=True)
+        except Exception as exc:
+            log.error(f"同步 DLT645 标准点表失败: {exc}")
+            raise OperationError("标准点表已导入，但运行时模型同步失败，请重试或重启设备") from exc
 
-    saved = await asyncio.to_thread(
-        ChannelService.update_channel,
-        channel_id,
-        dlt645_point_mode="standard",
-    )
-    if not saved:
-        raise OperationError("标准点表已导入，但点表来源保存失败")
+        saved = await asyncio.to_thread(
+            ChannelService.update_channel,
+            channel_id,
+            dlt645_point_mode="standard",
+        )
+        if not saved:
+            raise OperationError("DL/T645 标准点表已导入，但点表来源保存失败")
 
-    return BaseResponse(
-        message="DL/T645 标准点表导入成功",
-        data={"yc_count": count, "yx_count": 0, "yk_count": 0, "yt_count": 0, "total": count},
-    )
+        return BaseResponse(
+            message="DL/T645 标准点表导入成功",
+            data={"yc_count": count, "yx_count": 0, "yk_count": 0, "yt_count": 0, "total": count},
+        )
+
+    return await submit_point_import(request, channel_id, run, background=background)
+
+
+@router.get("/point-import-tasks/{task_id}", response_model=BaseResponse)
+async def get_point_import_task(task_id: str, request: Request):
+    return BaseResponse(data=request.app.state.point_import_tasks.get(task_id).snapshot())
 
 
 @router.post("/preview-icd", response_model=BaseResponse)

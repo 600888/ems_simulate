@@ -149,6 +149,7 @@ declare module 'vue' {
     OpcUaTrendPlot: typeof import('./src/components/device/OpcUaTrendPlot.vue')['default']
     PointChangeHistory: typeof import('./src/components/point/PointChangeHistory.vue')['default']
     PointDetailTabs: typeof import('./src/components/point/PointDetailTabs.vue')['default']
+    PointImportProgress: typeof import('./src/components/device/PointImportProgress.vue')['default']
     PointMappingConfig: typeof import('./src/components/point/PointMappingConfig.vue')['default']
     PointSimulator: typeof import('./src/components/point/PointSimulator.vue')['default']
     RcbTreePanel: typeof import('./src/components/reports/RcbTreePanel.vue')['default']

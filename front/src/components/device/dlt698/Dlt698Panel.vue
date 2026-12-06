@@ -208,6 +208,10 @@
               type="success"
               :closable="false"
             />
+            <PointImportProgressView
+              v-if="busyKind === 'import' && importTask"
+              :task="importTask"
+            />
             <Dlt698PointTable
               :points="filteredPoints"
               :role="roleValue"
@@ -598,6 +602,8 @@ import Dlt698Records from "./Dlt698Records.vue";
 import Dlt698Services from "./Dlt698Services.vue";
 import DeviceFormConfig from "../DeviceFormConfig.vue";
 import AddDeviceDialog from "../AddDeviceDialog.vue";
+import PointImportProgressView from "../PointImportProgress.vue";
+import type { PointImportProgress } from "@/api/pointImportApi";
 import { previewPoints } from "./dlt698Preview";
 
 const props = defineProps<{
@@ -612,6 +618,7 @@ const emit = defineEmits<{
   (e: "config-changed"): void;
 }>();
 const l = useDlt698Text();
+const importTask = ref<PointImportProgress | null>(null);
 const emptyStatus = (): Dlt698Status => ({
   available: false,
   state: "stopped",
@@ -1166,9 +1173,15 @@ async function importFile(event: Event) {
   const file = input.files?.[0];
   if (!file || !can("import")) return;
   await run("import", workspaceError, async (token, id) => {
-    await dlt698Api.importPoints(id, file);
+    importTask.value = null;
+    await dlt698Api.importPoints(id, file, (task) => {
+      if (token === epoch) importTask.value = task;
+    });
     const rows = await dlt698Api.points(id);
-    if (token === epoch) points.value = rows;
+    if (token === epoch) {
+      points.value = rows;
+      notice.value = l("点表导入完成", "Point import complete");
+    }
   });
   input.value = "";
 }

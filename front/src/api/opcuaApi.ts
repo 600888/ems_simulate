@@ -1,4 +1,9 @@
 import { instance, requestApi } from "./http";
+import {
+  submitPointImport,
+  type PointImportProgressListener,
+} from "./pointImportApi";
+import { HTTP_TIMEOUT_POINT_IMPORT } from "@/constants";
 import type { OpcUaScalarType } from "@/utils/opcuaValue";
 
 export interface OpcUaPoint {
@@ -269,6 +274,7 @@ export async function previewOpcUaPoints(
     workbookForm(channelId, file),
     {
       headers: { "Content-Type": "multipart/form-data" },
+      timeout: HTTP_TIMEOUT_POINT_IMPORT,
     },
   );
   return response.data.data;
@@ -279,14 +285,12 @@ export async function applyOpcUaPoints(
   file: File,
   sha256: string,
   mode: "add" | "overwrite",
+  onProgress?: PointImportProgressListener,
 ): Promise<{ created: number; updated: number; total: number }> {
   const form = workbookForm(channelId, file);
   form.append("expected_sha256", sha256);
   form.append("mode", mode);
-  const response = await instance.post("/api/opcua/points/import/apply", form, {
-    headers: { "Content-Type": "multipart/form-data" },
-  });
-  return response.data.data;
+  return submitPointImport("/api/opcua/points/import/apply", form, onProgress);
 }
 
 export async function previewOpcUaModel(

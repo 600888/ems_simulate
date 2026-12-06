@@ -7,6 +7,7 @@ export const TABLE_REFRESH_INTERVAL = 1000;
 
 // HTTP 请求超时时间（毫秒）
 export const HTTP_TIMEOUT = 5000;
+export const HTTP_TIMEOUT_POINT_IMPORT = 30000;
 // IEC61850 DataSet 批量读取前端接口等待时间
 export const HTTP_TIMEOUT_IEC61850_DATASET_READ = 10000;
 // IEC61850 报告批量操作前端接口等待时间。大型模型可能包含数百个 RCB，

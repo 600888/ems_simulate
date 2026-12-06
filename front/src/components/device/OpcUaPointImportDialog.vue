@@ -69,6 +69,7 @@
         </div>
       </template>
     </div>
+    <PointImportProgressView v-if="importTask" :task="importTask" />
     <template #footer>
       <div class="import-actions">
         <el-button :disabled="importing" @click="finish(false)">{{
@@ -94,6 +95,8 @@ import { computed, onUnmounted, ref, shallowRef } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElMessage } from "element-plus";
 import { getApiErrorMessage, showError } from "@/api/http";
+import type { PointImportProgress } from "@/api/pointImportApi";
+import PointImportProgressView from "./PointImportProgress.vue";
 import {
   applyOpcUaPoints,
   previewOpcUaPoints,
@@ -108,6 +111,7 @@ const importing = ref(false);
 const file = shallowRef<File | null>(null);
 const preview = ref<OpcUaImportPreview | null>(null);
 const previewError = ref("");
+const importTask = ref<PointImportProgress | null>(null);
 const mode = ref<"add" | "overwrite">("add");
 let channelId = 0;
 let requestId = 0;
@@ -136,6 +140,7 @@ function open(id: number, selectedFile: File): Promise<boolean> {
   file.value = selectedFile;
   preview.value = null;
   previewError.value = "";
+  importTask.value = null;
   mode.value = "add";
   visible.value = true;
   const result = new Promise<boolean>((resolve) => {
@@ -151,6 +156,7 @@ async function loadPreview() {
   loading.value = true;
   preview.value = null;
   previewError.value = "";
+  importTask.value = null;
   try {
     const result = await previewOpcUaPoints(channelId, file.value);
     if (token === requestId) preview.value = result;
@@ -173,6 +179,9 @@ async function applyImport() {
       file.value,
       preview.value.sha256,
       mode.value,
+      (task) => {
+        importTask.value = task;
+      },
     );
     ElMessage.success(t("opcua.imported", result));
     finish(true);

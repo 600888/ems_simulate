@@ -37,10 +37,11 @@ describe("device form point import routing", () => {
 
   it("preserves legacy point import for other protocols", async () => {
     const review = jest.fn();
-    await expect(importDevicePointFile(2, 21, file, review)).resolves.toBe(
-      true,
-    );
-    expect(legacyImport).toHaveBeenCalledWith(21, file);
+    const onProgress = jest.fn();
+    await expect(
+      importDevicePointFile(2, 21, file, review, onProgress),
+    ).resolves.toBe(true);
+    expect(legacyImport).toHaveBeenCalledWith(21, file, onProgress);
     expect(review).not.toHaveBeenCalled();
   });
 });

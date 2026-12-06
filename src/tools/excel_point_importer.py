@@ -4,6 +4,7 @@ Excel 点表导入模块
 Excel 需包含 4 个 sheet: 遥测, 遥信, 遥控, 遥调
 """
 
+from collections.abc import Callable, Iterator
 import json
 import os
 import re
@@ -11,6 +12,7 @@ from typing import Any
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.worksheet import Worksheet
+from sqlalchemy.orm import Session
 
 from src.data.controller.db import local_session
 from src.data.log import log
@@ -226,26 +228,14 @@ class ExcelPointImporter:
             raise ValueError(f"{sheet.title}第{excel_row}行DNP3配置无效: {exc}") from exc
         return json.dumps(config.to_dict(), ensure_ascii=False, separators=(",", ":"))
 
-    def _clear_existing_points(self) -> None:
+    def _clear_existing_points(self, session: Session) -> None:
         """清除该通道已有的测点数据"""
-        from src.data.controller.db import local_session
-        from src.data.model.point_yc import PointYc
-        from src.data.model.point_yk import PointYk
-        from src.data.model.point_yt import PointYt
-        from src.data.model.point_yx import PointYx
+        for model in (PointYc, PointYx, PointYk, PointYt):
+            session.query(model).where(model.channel_id == self.channel_id).delete()
 
-        try:
-            with local_session() as session, session.begin():
-                session.query(PointYc).where(PointYc.channel_id == self.channel_id).delete()
-                session.query(PointYx).where(PointYx.channel_id == self.channel_id).delete()
-                session.query(PointYk).where(PointYk.channel_id == self.channel_id).delete()
-                session.query(PointYt).where(PointYt.channel_id == self.channel_id).delete()
-            log.info(f"已清除通道 {self.channel_id} 的旧测点数据")
-        except Exception as e:
-            log.error(f"清除旧测点数据失败: {e}")
-            raise e
-
-    def import_from_excel(self, file_path: str) -> tuple[int, int, int, int]:
+    def import_from_excel(
+        self, file_path: str, *, on_rows: Callable[[int, int], None] | None = None
+    ) -> tuple[int, int, int, int]:
         """从 Excel 导入测点
 
         Args:
@@ -257,141 +247,149 @@ class ExcelPointImporter:
         if not os.path.exists(file_path):
             raise FileNotFoundError(f"文件不存在: {file_path}")
 
-        # 先删除该通道的旧测点数据，避免重复导入时UNIQUE约束冲突
-        self._clear_existing_points()
-
         wb = load_workbook(file_path)
+        try:
+            importers = {
+                self.SHEET_NAMES["yc"]: self._import_yc,
+                self.SHEET_NAMES["yx"]: self._import_yx,
+                self.SHEET_NAMES["yk"]: self._import_yk,
+                self.SHEET_NAMES["yt"]: self._import_yt,
+            }
+            sheets = [(wb[name], import_sheet) for name, import_sheet in importers.items() if name in wb.sheetnames]
+            if not sheets:
+                raise ValueError("点表至少需要一个工作表：遥测、遥信、遥控或遥调")
+            total = sum(max(0, sheet.max_row - 1) for sheet, _ in sheets)
+            completed = 0
 
-        # 导入四类测点
-        if self.SHEET_NAMES["yc"] in wb.sheetnames:
-            self._import_yc(wb[self.SHEET_NAMES["yc"]])
-        if self.SHEET_NAMES["yx"] in wb.sheetnames:
-            self._import_yx(wb[self.SHEET_NAMES["yx"]])
-        if self.SHEET_NAMES["yk"] in wb.sheetnames:
-            self._import_yk(wb[self.SHEET_NAMES["yk"]])
-        if self.SHEET_NAMES["yt"] in wb.sheetnames:
-            self._import_yt(wb[self.SHEET_NAMES["yt"]])
+            def rows_for(sheet: Worksheet) -> Iterator[tuple[int, tuple[Any, ...]]]:
+                nonlocal completed
+                for excel_row, row in enumerate(sheet.iter_rows(min_row=2, values_only=True), start=2):
+                    yield excel_row, row
+                    completed += 1
+                    if on_rows is not None and (completed % 100 == 0 or completed == total):
+                        on_rows(completed, total)
 
-        wb.close()
+            if on_rows is not None:
+                on_rows(0, total)
+            # Replace the previous point table only when every sheet imports successfully.
+            with local_session() as session, session.begin():
+                self._clear_existing_points(session)
+                for sheet, import_sheet in sheets:
+                    import_sheet(session, sheet, rows_for(sheet))
+                    session.flush()
+        finally:
+            wb.close()
 
         log.info(
             f"Excel导入完成: 遥测={self.yc_count}, 遥信={self.yx_count}, 遥控={self.yk_count}, 遥调={self.yt_count}"
         )
         return (self.yc_count, self.yx_count, self.yk_count, self.yt_count)
 
-    def _import_yc(self, sheet: Worksheet) -> None:
+    def _import_yc(self, session: Session, sheet: Worksheet, rows: Iterator[tuple[int, tuple[Any, ...]]]) -> None:
         """导入遥测点"""
-        rows = list(sheet.iter_rows(min_row=2, values_only=True))
-        with local_session() as session, session.begin():
-            for excel_row, row in enumerate(rows, start=2):
-                if not row[0]:  # 跳过空行
-                    continue
-                decode_code = str(row[5]) if row[5] else "INT32_ABCD"
-                mul_coe = float(row[6]) if row[6] else 1.0
-                add_coe = float(row[7]) if row[7] else 0.0
-                calc_max, calc_min = Decode.get_limits_by_code(decode_code, mul_coe, add_coe)
+        for excel_row, row in rows:
+            if not row[0]:  # 跳过空行
+                continue
+            decode_code = str(row[5]) if row[5] else "INT32_ABCD"
+            mul_coe = float(row[6]) if row[6] else 1.0
+            add_coe = float(row[7]) if row[7] else 0.0
+            calc_max, calc_min = Decode.get_limits_by_code(decode_code, mul_coe, add_coe)
 
-                point = PointYc(
-                    code=str(row[0]),
-                    name=str(row[1]) if row[1] else "",
-                    channel_id=self.channel_id,
-                    rtu_addr=int(row[2]) if row[2] else 1,
-                    reg_addr=str(row[3]) if row[3] else "0x0000",
-                    func_code=int(row[4]) if row[4] else 3,
-                    decode_code=decode_code,
-                    mul_coe=mul_coe,
-                    add_coe=add_coe,
-                    max_limit=float(row[8]) if row[8] is not None and str(row[8]).strip() != "" else calc_max,
-                    min_limit=float(row[9])
-                    if len(row) > 9 and row[9] is not None and str(row[9]).strip() != ""
-                    else calc_min,
-                    iec_type_id=self._iec104_type(sheet, row),
-                    dnp3_config=self._parse_dnp3_config(sheet, row, 0, excel_row),
-                )
-                session.add(point)
-                self.yc_count += 1
+            point = PointYc(
+                code=str(row[0]),
+                name=str(row[1]) if row[1] else "",
+                channel_id=self.channel_id,
+                rtu_addr=int(row[2]) if row[2] else 1,
+                reg_addr=str(row[3]) if row[3] else "0x0000",
+                func_code=int(row[4]) if row[4] else 3,
+                decode_code=decode_code,
+                mul_coe=mul_coe,
+                add_coe=add_coe,
+                max_limit=float(row[8]) if row[8] is not None and str(row[8]).strip() != "" else calc_max,
+                min_limit=float(row[9])
+                if len(row) > 9 and row[9] is not None and str(row[9]).strip() != ""
+                else calc_min,
+                iec_type_id=self._iec104_type(sheet, row),
+                dnp3_config=self._parse_dnp3_config(sheet, row, 0, excel_row),
+            )
+            session.add(point)
+            self.yc_count += 1
 
-    def _import_yx(self, sheet: Worksheet) -> None:
+    def _import_yx(self, session: Session, sheet: Worksheet, rows: Iterator[tuple[int, tuple[Any, ...]]]) -> None:
         """导入遥信点"""
-        rows = list(sheet.iter_rows(min_row=2, values_only=True))
-        with local_session() as session, session.begin():
-            for excel_row, row in enumerate(rows, start=2):
-                if not row[0]:
-                    continue
-                point = PointYx(
-                    code=str(row[0]),
-                    name=str(row[1]) if row[1] else "",
-                    channel_id=self.channel_id,
-                    rtu_addr=int(row[2]) if row[2] else 1,
-                    reg_addr=str(row[3]) if row[3] else "0x0000",
-                    func_code=int(row[4]) if row[4] else 1,
-                    decode_code=str(row[5]) if row[5] else "UINT16_AB",
-                    bit=int(row[6]) if row[6] else None,
-                    reverse=bool(row[7]) if len(row) > 7 and row[7] else False,
-                    iec_type_id=self._iec104_type(sheet, row),
-                    dnp3_config=self._parse_dnp3_config(sheet, row, 1, excel_row),
-                )
-                session.add(point)
-                self.yx_count += 1
+        for excel_row, row in rows:
+            if not row[0]:
+                continue
+            point = PointYx(
+                code=str(row[0]),
+                name=str(row[1]) if row[1] else "",
+                channel_id=self.channel_id,
+                rtu_addr=int(row[2]) if row[2] else 1,
+                reg_addr=str(row[3]) if row[3] else "0x0000",
+                func_code=int(row[4]) if row[4] else 1,
+                decode_code=str(row[5]) if row[5] else "UINT16_AB",
+                bit=int(row[6]) if row[6] else None,
+                reverse=bool(row[7]) if len(row) > 7 and row[7] else False,
+                iec_type_id=self._iec104_type(sheet, row),
+                dnp3_config=self._parse_dnp3_config(sheet, row, 1, excel_row),
+            )
+            session.add(point)
+            self.yx_count += 1
 
-    def _import_yk(self, sheet: Worksheet) -> None:
+    def _import_yk(self, session: Session, sheet: Worksheet, rows: Iterator[tuple[int, tuple[Any, ...]]]) -> None:
         """导入遥控点"""
-        rows = list(sheet.iter_rows(min_row=2, values_only=True))
-        with local_session() as session, session.begin():
-            for excel_row, row in enumerate(rows, start=2):
-                if not row[0]:
-                    continue
-                point = PointYk(
-                    code=str(row[0]),
-                    name=str(row[1]) if row[1] else "",
-                    channel_id=self.channel_id,
-                    rtu_addr=int(row[2]) if row[2] else 1,
-                    reg_addr=str(row[3]) if row[3] else "0x0000",
-                    func_code=int(row[4]) if row[4] else 5,
-                    decode_code=str(row[5]) if row[5] else "UINT16_AB",
-                    bit=int(row[6]) if row[6] else None,
-                    command_type=int(row[7]) if len(row) > 7 and row[7] else 0,
-                    # related_yx_id 需要后续通过 code 查找
-                    iec_type_id=self._iec104_type(sheet, row),
-                    dnp3_config=self._parse_dnp3_config(sheet, row, 2, excel_row),
-                )
-                session.add(point)
-                self.yk_count += 1
+        for excel_row, row in rows:
+            if not row[0]:
+                continue
+            point = PointYk(
+                code=str(row[0]),
+                name=str(row[1]) if row[1] else "",
+                channel_id=self.channel_id,
+                rtu_addr=int(row[2]) if row[2] else 1,
+                reg_addr=str(row[3]) if row[3] else "0x0000",
+                func_code=int(row[4]) if row[4] else 5,
+                decode_code=str(row[5]) if row[5] else "UINT16_AB",
+                bit=int(row[6]) if row[6] else None,
+                command_type=int(row[7]) if len(row) > 7 and row[7] else 0,
+                # related_yx_id 需要后续通过 code 查找
+                iec_type_id=self._iec104_type(sheet, row),
+                dnp3_config=self._parse_dnp3_config(sheet, row, 2, excel_row),
+            )
+            session.add(point)
+            self.yk_count += 1
 
-    def _import_yt(self, sheet: Worksheet) -> None:
+    def _import_yt(self, session: Session, sheet: Worksheet, rows: Iterator[tuple[int, tuple[Any, ...]]]) -> None:
         """导入遥调点"""
-        rows = list(sheet.iter_rows(min_row=2, values_only=True))
-        with local_session() as session, session.begin():
-            for excel_row, row in enumerate(rows, start=2):
-                if not row[0]:
-                    continue
-                decode_code = str(row[5]) if row[5] else "INT32_ABCD"
-                mul_coe = float(row[6]) if row[6] else 1.0
-                add_coe = float(row[7]) if row[7] else 0.0
-                calc_max, calc_min = Decode.get_limits_by_code(decode_code, mul_coe, add_coe)
+        for excel_row, row in rows:
+            if not row[0]:
+                continue
+            decode_code = str(row[5]) if row[5] else "INT32_ABCD"
+            mul_coe = float(row[6]) if row[6] else 1.0
+            add_coe = float(row[7]) if row[7] else 0.0
+            calc_max, calc_min = Decode.get_limits_by_code(decode_code, mul_coe, add_coe)
 
-                point = PointYt(
-                    code=str(row[0]),
-                    name=str(row[1]) if row[1] else "",
-                    channel_id=self.channel_id,
-                    rtu_addr=int(row[2]) if row[2] else 1,
-                    reg_addr=str(row[3]) if row[3] else "0x0000",
-                    func_code=int(row[4]) if row[4] else 6,
-                    decode_code=decode_code,
-                    mul_coe=mul_coe,
-                    add_coe=add_coe,
-                    max_limit=float(row[8])
-                    if len(row) > 8 and row[8] is not None and str(row[8]).strip() != ""
-                    else calc_max,
-                    min_limit=float(row[9])
-                    if len(row) > 9 and row[9] is not None and str(row[9]).strip() != ""
-                    else calc_min,
-                    # related_yc_id 需要后续通过 code 查找
-                    iec_type_id=self._iec104_type(sheet, row),
-                    dnp3_config=self._parse_dnp3_config(sheet, row, 3, excel_row),
-                )
-                session.add(point)
-                self.yt_count += 1
+            point = PointYt(
+                code=str(row[0]),
+                name=str(row[1]) if row[1] else "",
+                channel_id=self.channel_id,
+                rtu_addr=int(row[2]) if row[2] else 1,
+                reg_addr=str(row[3]) if row[3] else "0x0000",
+                func_code=int(row[4]) if row[4] else 6,
+                decode_code=decode_code,
+                mul_coe=mul_coe,
+                add_coe=add_coe,
+                max_limit=float(row[8])
+                if len(row) > 8 and row[8] is not None and str(row[8]).strip() != ""
+                else calc_max,
+                min_limit=float(row[9])
+                if len(row) > 9 and row[9] is not None and str(row[9]).strip() != ""
+                else calc_min,
+                # related_yc_id 需要后续通过 code 查找
+                iec_type_id=self._iec104_type(sheet, row),
+                dnp3_config=self._parse_dnp3_config(sheet, row, 3, excel_row),
+            )
+            session.add(point)
+            self.yt_count += 1
 
 
 def create_excel_template(file_path: str) -> None:

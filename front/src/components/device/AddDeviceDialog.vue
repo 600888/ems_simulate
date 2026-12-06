@@ -117,15 +117,28 @@
       </el-tabs>
 
       <!-- 操作进度条 -->
-      <div v-if="saving" ref="importProgressRef" class="icd-import-progress">
-        <el-progress
-          :percentage="100"
-          :indeterminate="true"
-          :duration="3"
-          :stroke-width="4"
-          :format="() => ''"
+      <div
+        v-if="saving || pointImportTask?.status === 'failed'"
+        ref="importProgressRef"
+        class="icd-import-progress"
+      >
+        <PointImportProgressView
+          v-if="pointImportTask"
+          :task="pointImportTask"
         />
-        <p class="icd-import-hint">{{ progressText }} ({{ importElapsed }}s)</p>
+        <template v-else>
+          <el-progress
+            class="device-save-progress"
+            :percentage="100"
+            :indeterminate="true"
+            :duration="3"
+            :stroke-width="4"
+            :format="() => ''"
+          />
+          <p class="icd-import-hint">
+            {{ progressText }} ({{ importElapsed }}s)
+          </p>
+        </template>
       </div>
     </el-form>
 
@@ -264,6 +277,7 @@ import DeviceFormBasic from "./DeviceFormBasic.vue";
 import DeviceFormConfig from "./DeviceFormConfig.vue";
 import DeviceFormPoints from "./DeviceFormPoints.vue";
 import OpcUaPointImportDialog from "./OpcUaPointImportDialog.vue";
+import PointImportProgressView from "./PointImportProgress.vue";
 import { importDevicePointFile } from "@/utils/devicePointImport";
 import DeviceProtocolParams from "./DeviceProtocolParams.vue";
 import Dlt698ProtocolConfig from "./dlt698/Dlt698ProtocolConfig.vue";
@@ -280,6 +294,8 @@ import {
 
 // API
 import { dlt698Api } from "@/api/dlt698Api";
+import { showError } from "@/api/http";
+import type { PointImportProgress } from "@/api/pointImportApi";
 import {
   createChannel,
   importDlt645StandardPoints,
@@ -388,6 +404,10 @@ const saving = ref(false);
 const importProgressRef = ref<HTMLElement | null>(null);
 const loadingChannel = ref(false);
 const progressText = ref("");
+const pointImportTask = ref<PointImportProgress | null>(null);
+function updatePointImport(task: PointImportProgress | null) {
+  pointImportTask.value = task;
+}
 const importElapsed = ref(0);
 let progressTimer: number | null = null;
 let channelLoadRequest = 0;
@@ -839,6 +859,7 @@ const handleSubmit = async () => {
       return;
     }
     saving.value = true;
+    updatePointImport(null);
     importElapsed.value = 0;
     progressTimer = window.setInterval(() => {
       importElapsed.value++;
@@ -938,11 +959,15 @@ const handleSubmit = async () => {
             "正在导入 DL/T 698 标准点表",
             "Importing DL/T 698 standard points",
           );
-          await dlt698Api.importStandardPoints(resultId);
+          await dlt698Api.importStandardPoints(resultId, updatePointImport);
           originalDlt698PointMode.value = "standard";
         } else if (dlt698PointMode.value === "import" && selectedFile.value) {
           progressText.value = t("addDevice.importingPoints");
-          await dlt698Api.importPoints(resultId, selectedFile.value);
+          await dlt698Api.importPoints(
+            resultId,
+            selectedFile.value,
+            updatePointImport,
+          );
         }
       }
 
@@ -956,7 +981,7 @@ const handleSubmit = async () => {
         )
       ) {
         progressText.value = t("addDevice.importingDlt645");
-        await importDlt645StandardPoints(resultId);
+        await importDlt645StandardPoints(resultId, updatePointImport);
       } else if (
         form.protocol_type !== 8 &&
         !isIec61850Server.value &&
@@ -972,6 +997,7 @@ const handleSubmit = async () => {
           resultId,
           selectedFile.value,
           (id, file) => opcuaPointImportRef.value!.open(id, file),
+          updatePointImport,
         );
         if (!imported) ElMessage.info(t("opcua.channelSavedWithoutPoints"));
       }
@@ -985,8 +1011,10 @@ const handleSubmit = async () => {
 
       emit("success", form.name, isEditMode.value, originalName.value);
       dialogVisible.value = false;
-    } catch (e: any) {
-      console.error(e.message || t("addDevice.operationFailed"));
+    } catch (error) {
+      if (pointImportTask.value?.status !== "failed") {
+        showError(error, t("addDevice.operationFailed"));
+      }
     } finally {
       if (progressTimer) {
         clearInterval(progressTimer);
@@ -999,6 +1027,7 @@ const handleSubmit = async () => {
 
 const handleClose = () => {
   channelLoadRequest++;
+  pointImportTask.value = null;
   loadingChannel.value = false;
   clearPendingPointFiles();
   dialogVisible.value = false;
@@ -1119,15 +1148,15 @@ const handleClose = () => {
 .icd-import-progress {
   padding: 24px 0 12px;
   text-align: center;
-  :deep(.el-progress) {
+  .device-save-progress {
     padding-right: 0;
-  }
-  :deep(.el-progress-bar) {
-    margin-right: 0;
-    width: 100%;
-  }
-  :deep(.el-progress__text) {
-    display: none;
+    .el-progress-bar {
+      margin-right: 0;
+      width: 100%;
+    }
+    .el-progress__text {
+      display: none;
+    }
   }
 }
 .icd-import-hint {

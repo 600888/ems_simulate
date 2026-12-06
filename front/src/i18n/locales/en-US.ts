@@ -523,6 +523,17 @@ export default {
     },
     deviceList: "Devices",
   },
+  pointImport: {
+    pending: "Point import submitted",
+    reading: "Reading point table",
+    processing: "Processing point table",
+    saving: "Saving point table",
+    syncing: "Updating device points",
+    reconnecting: "Reconnecting to the import task",
+    completed: "Point import complete",
+    failed: "Point import failed",
+    rows: "{completed} / {total} rows processed",
+  },
   addDevice: {
     titleEdit: "Edit Device",
     titleAdd: "Add Device",

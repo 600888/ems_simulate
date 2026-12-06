@@ -3,7 +3,7 @@
 import asyncio
 from datetime import datetime
 from inspect import iscoroutinefunction
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from asyncua import ua
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
@@ -32,6 +32,7 @@ from src.proto.opcua.point_excel import MAX_EXCEL_BYTES
 from src.web.api.exceptions import NotFoundError, OperationError, ValidationError
 from src.web.api.schemas import BaseResponse
 from src.web.log import log
+from src.web.point_import_tasks import ImportProgress, submit_point_import
 
 router = APIRouter(prefix="/api/opcua", tags=["opcua"])
 
@@ -721,31 +722,44 @@ async def apply_points(
     expected_sha256: str = Form(...),
     mode: str = Form(...),
     file: UploadFile = File(...),
+    background: Annotated[bool, Form()] = False,
 ):
     channel = _channel(channel_id)
     content = await _read_point_file(file)
-    try:
-        if channel.get("conn_type") == 2:
-            result = await _apply_update(
-                request,
-                channel_id,
-                lambda: OpcUaPointImportService.apply(channel_id, content, expected_sha256, mode),
-                "address_space",
-            )
-        else:
-            result = await asyncio.to_thread(OpcUaPointImportService.apply, channel_id, content, expected_sha256, mode)
-    except PointImportError as exc:
-        raise ValidationError(
-            str(exc),
-            data={
-                "errors": [error.to_dict() for error in exc.errors],
-                "conflicts": exc.conflicts,
-            },
-        ) from exc
-    except ValueError as exc:
-        raise ValidationError(str(exc)) from exc
-    log.info(f"OPC UA 点表已导入: channel_id={channel_id}, created={result['created']}, updated={result['updated']}")
-    return BaseResponse(data=result)
+
+    async def run(progress: ImportProgress) -> BaseResponse:
+        def apply():
+            progress("reading", 5)
+
+            def report_rows(completed: int, total: int) -> None:
+                progress("processing", 10 + 70 * completed // total, completed, total)
+
+            result = OpcUaPointImportService.apply(channel_id, content, expected_sha256, mode, on_rows=report_rows)
+            if channel.get("conn_type") == 2:
+                progress("syncing", 90)
+            return result
+
+        try:
+            if channel.get("conn_type") == 2:
+                result = await _apply_update(request, channel_id, apply, "address_space")
+            else:
+                result = await asyncio.to_thread(apply)
+        except PointImportError as exc:
+            raise ValidationError(
+                str(exc),
+                data={
+                    "errors": [error.to_dict() for error in exc.errors],
+                    "conflicts": exc.conflicts,
+                },
+            ) from exc
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        log.info(
+            f"OPC UA 点表已导入: channel_id={channel_id}, created={result['created']}, updated={result['updated']}"
+        )
+        return BaseResponse(data=result)
+
+    return await submit_point_import(request, channel_id, run, background=background)
 
 
 @router.post("/points/list", response_model=BaseResponse)

@@ -32,6 +32,7 @@ from src.web.api.settings import settings_router
 from src.web.api.tools import tools_router
 from src.web.copy_tasks import DeviceCopyTaskManager
 from src.web.log import log
+from src.web.point_import_tasks import PointImportTaskManager
 
 
 async def initialization_guard(request: Request, call_next):
@@ -106,6 +107,7 @@ def create_app():
 
     app.state.subnet_scanner = SubnetScanner()
     app.state.device_copy_tasks = DeviceCopyTaskManager()
+    app.state.point_import_tasks = PointImportTaskManager()
 
     # 配置CORS
     app.middleware("http")(initialization_guard)
@@ -305,6 +307,9 @@ async def _shutdown_application(application: FastAPI) -> None:
     copy_tasks = getattr(application.state, "device_copy_tasks", None)
     if copy_tasks is not None:
         await copy_tasks.close()
+    point_import_tasks = getattr(application.state, "point_import_tasks", None)
+    if point_import_tasks is not None:
+        await point_import_tasks.close()
     scanner = getattr(application.state, "subnet_scanner", None)
     if scanner is not None:
         await scanner.close()

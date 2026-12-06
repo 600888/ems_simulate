@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -248,7 +249,14 @@ class OpcUaPointImportService:
             return _inspect_session(session, channel_id, parsed)
 
     @staticmethod
-    def apply(channel_id: int, content: bytes, expected_sha256: str, mode: str) -> dict[str, Any]:
+    def apply(
+        channel_id: int,
+        content: bytes,
+        expected_sha256: str,
+        mode: str,
+        *,
+        on_rows: Callable[[int, int], None] | None = None,
+    ) -> dict[str, Any]:
         if mode not in {"add", "overwrite"}:
             raise PointImportError("冲突策略必须为 add 或 overwrite")
         parsed = parse_point_excel(content)
@@ -277,7 +285,10 @@ class OpcUaPointImportService:
                     config.namespace_uri = uri
 
             created = updated = 0
-            for row in parsed.rows:
+            total = len(parsed.rows)
+            if on_rows is not None:
+                on_rows(0, total)
+            for index, row in enumerate(parsed.rows, start=1):
                 payload = {field: row[field] for field in _POINT_FIELDS}
                 point = by_code.get(row["point_code"])
                 if point is None:
@@ -309,6 +320,8 @@ class OpcUaPointImportService:
                     else:
                         for key, value in values.items():
                             setattr(definition, key, value)
+                if on_rows is not None and (index % 100 == 0 or index == total):
+                    on_rows(index, total)
         return {
             "created": created,
             "updated": updated,

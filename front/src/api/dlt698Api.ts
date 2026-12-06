@@ -1,5 +1,9 @@
 import axios from "axios";
 import { instance } from "./http";
+import {
+  submitPointImport,
+  type PointImportProgressListener,
+} from "./pointImportApi";
 import type {
   Dlt698Config,
   Dlt698Operation,
@@ -82,11 +86,26 @@ export const dlt698Api = {
     interval_ms: number,
     codes: string[],
   ) => request<void>(id, "auto-read", "PUT", { running, interval_ms, codes }),
-  importStandardPoints: (id: number) =>
-    request<{ count: number }>(id, "points/standard", "POST"),
-  importPoints: async (id: number, file: File) => {
+  importStandardPoints: (
+    id: number,
+    onProgress?: PointImportProgressListener,
+  ) =>
+    submitPointImport<{ count: number }>(
+      `/api/dlt698/channels/${id}/points/standard`,
+      new FormData(),
+      onProgress,
+    ),
+  importPoints: (
+    id: number,
+    file: File,
+    onProgress?: PointImportProgressListener,
+  ) => {
     const data = new FormData();
     data.append("file", file);
-    return request<{ count: number }>(id, "points/import", "POST", data);
+    return submitPointImport<{ count: number }>(
+      `/api/dlt698/channels/${id}/points/import`,
+      data,
+      onProgress,
+    );
   },
 };
