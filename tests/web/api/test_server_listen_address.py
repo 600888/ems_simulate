@@ -32,7 +32,7 @@ def test_server_preserves_configured_listen_address(ip, entry, protocol_id, prot
     device = SimpleNamespace(name="server", set_device_provider=Mock())
     builder = Mock()
     builder.makeGeneralDevice.return_value = device
-    controller = SimpleNamespace(device_list=[], device_map={})
+    controller = DeviceController()
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(device_controller=controller)))
 
     with (
@@ -53,7 +53,7 @@ def test_server_preserves_configured_listen_address(ip, entry, protocol_id, prot
             assert controller.device_list == [device]
         elif entry == "startup":
             with patch("src.device_controller.GeneralDeviceBuilder", return_value=builder):
-                DeviceController._import_device_from_db(controller)
+                asyncio.run(controller.import_device_from_db())
             assert controller.device_list == [device]
         else:
             # Restart, config reload and copy all use this shared helper.

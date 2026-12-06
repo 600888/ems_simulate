@@ -1,4 +1,4 @@
-import{e as a,br as c}from"./index-DNgqDrnr.js";function r(e){return e.data.data}function m(e){return typeof Worker>"u"?Promise.resolve(JSON.parse(e)):new Promise((t,o)=>{const n=`
+import{e as a,br as c}from"./index-C10tpNZx.js";function r(e){return e.data.data}function m(e){return typeof Worker>"u"?Promise.resolve(JSON.parse(e)):new Promise((t,o)=>{const n=`
       self.onmessage = ({ data }) => {
         try {
           self.postMessage({ value: JSON.parse(data) });
