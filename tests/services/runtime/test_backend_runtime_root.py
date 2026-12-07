@@ -1,3 +1,5 @@
+from configparser import ConfigParser
+import json
 from pathlib import Path
 import sys
 
@@ -116,6 +118,73 @@ def test_prepare_runtime_root_allows_missing_optional_seed_database(tmp_path, mo
     # DbController creates the SQLite file and schema when the application is
     # imported; runtime-root preparation must not require a prebuilt database.
     assert not (runtime_dir / "data" / "ems.db").exists()
+
+
+def test_msi_migration_copies_legacy_data_and_keeps_external_storage(tmp_path):
+    legacy = tmp_path / "installed"
+    runtime = tmp_path / "profile" / "msi"
+    original_db = legacy / "custom database" / "ems.db"
+    original_db.parent.mkdir(parents=True)
+    original_db.write_bytes(b"user database")
+    original_db.with_name("ems.db-wal").write_bytes(b"pending changes")
+    (legacy / "etc").mkdir()
+    (legacy / "etc" / "config.ini").write_text(f"[database]\nsqlite_path = {original_db}\n", encoding="utf-8")
+    original_storage = legacy / "config" / "storage.json"
+    original_storage.parent.mkdir()
+    external_cache = tmp_path / "shared"
+    local_cache = legacy / "data" / "point_csv"
+    local_cache.mkdir(parents=True)
+    (local_cache / "custom.csv").write_text("point,value\n", encoding="utf-8")
+    original_paths = {
+        "point_table_cache_directory": str(local_cache),
+        "iec61850_file_cache_directory": str(external_cache),
+    }
+    original_storage.write_text(json.dumps(original_paths), encoding="utf-8")
+    for directory in ("plan", "upload"):
+        (legacy / directory).mkdir()
+        (legacy / directory / "user.txt").write_text(directory, encoding="utf-8")
+
+    start_back_end._migrate_msi_runtime(legacy, runtime)
+
+    copied_db = runtime / "custom database" / "ems.db"
+    assert copied_db.read_bytes() == original_db.read_bytes()
+    assert copied_db.with_name("ems.db-wal").read_bytes() == b"pending changes"
+    config = ConfigParser()
+    config.read(runtime / "config.ini", encoding="utf-8")
+    assert config["database"]["sqlite_path"] == str(copied_db)
+    assert json.loads((runtime / "config" / "storage.json").read_text(encoding="utf-8")) == {
+        **original_paths,
+        "point_table_cache_directory": str(runtime / "data" / "point_csv"),
+    }
+    assert json.loads(original_storage.read_text(encoding="utf-8")) == original_paths
+    assert (runtime / "data" / "point_csv" / "custom.csv").is_file()
+    assert (runtime / "plan" / "user.txt").is_file()
+    assert (runtime / "upload" / "user.txt").is_file()
+
+    copied_db.write_bytes(b"new user data")
+    start_back_end._migrate_msi_runtime(legacy, runtime)
+    assert copied_db.read_bytes() == b"new user data"
+
+
+def test_msi_migration_retries_after_failed_copy(tmp_path, monkeypatch):
+    legacy = tmp_path / "installed"
+    runtime = tmp_path / "profile" / "msi"
+    _create_bundle(legacy, database=b"original database")
+    copyfile = start_back_end.shutil.copyfile
+
+    def fail_first_copy(source, target):
+        if Path(source).name == "config.ini":
+            raise PermissionError("config is temporarily inaccessible")
+        return copyfile(source, target)
+
+    with monkeypatch.context() as context:
+        context.setattr(start_back_end.shutil, "copyfile", fail_first_copy)
+        with pytest.raises(PermissionError, match="temporarily inaccessible"):
+            start_back_end._migrate_msi_runtime(legacy, runtime)
+
+    assert not runtime.exists()
+    start_back_end._migrate_msi_runtime(legacy, runtime)
+    assert (runtime / "data" / "ems.db").read_bytes() == b"original database"
 
 
 def test_runtime_config_uses_root_config_before_legacy_etc_config(tmp_path):

@@ -23,6 +23,10 @@
       animation: spin 0.8s linear infinite;
     }
     .status { margin-top: 20px; font-size: 13px; color: #aaa; }
+    .status.error {
+      max-width: min(80vw, 760px); max-height: 40vh; overflow: auto;
+      color: #e57373; white-space: pre-wrap; overflow-wrap: anywhere;
+    }
     .dots::after { content: ''; animation: dots 1.5s steps(4, end) infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
     @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
@@ -58,12 +62,12 @@
     var POLL_INTERVAL = 100;
     var STARTUP_TIMEOUT = 30 * 1000; // 30 秒超时
     var BACKEND_URL = 'http://127.0.0.1:8991'; // 默认，Tauri 环境下动态获取
-    var backendUrlReady = Promise.resolve(BACKEND_URL);
 
     function showError(msg) {
       var statusEl = document.getElementById('status-text');
       if (statusEl) {
-        statusEl.innerHTML = '<span style="color:#e57373">' + msg + '</span>';
+        statusEl.classList.add('error');
+        statusEl.textContent = msg;
       }
       var spinner = document.getElementById('spinner');
       if (spinner) { spinner.style.display = 'none'; }
@@ -83,7 +87,7 @@
     }
 
     function browserHealthReady() {
-      return fetch(backendHealthUrl(), { cache: 'no-store' })
+      return fetch(backendHealthUrl(), { cache: 'no-store', signal: AbortSignal.timeout(1000) })
         .then(function (resp) {
           if (!resp.ok) { return false; }
 
@@ -109,19 +113,6 @@
       var isPolling = false;
       var pollStart = Date.now();
       var pollCount = 0;
-
-      // 动态获取后端 URL（支持动态端口分配）
-      try {
-        backendUrlReady = window.__TAURI__.core.invoke('get_backend_url').then(function (url) {
-          if (url) { BACKEND_URL = url; }
-          return BACKEND_URL;
-        }).catch(function (err) {
-          console.warn('[loading] invoke get_backend_url failed:', err);
-          return BACKEND_URL;
-        });
-      } catch (e) {
-        backendUrlReady = Promise.resolve(BACKEND_URL);
-      }
 
       // 关闭事件监听
       try {
@@ -166,27 +157,21 @@
           setTimeout(poll, POLL_INTERVAL);
         }
 
-        browserHealthReady().then(function (healthReady) {
-          if (healthReady) {
-            finishCheck(true);
-            return;
-          }
-
-          try {
-            window.__TAURI__.core.invoke('is_backend_ready').then(function (ready) {
-              finishCheck(ready);
-            }).catch(function (err) {
-              console.warn('[loading] invoke is_backend_ready failed:', err);
-              finishCheck(false);
-            });
-          } catch (e) {
-            console.warn('[loading] invoke call failed:', e);
-            finishCheck(false);
-          }
+        window.__TAURI__.core.invoke('is_backend_ready').then(function (ready) {
+          return ready || browserHealthReady();
+        }).then(finishCheck).catch(function (error) {
+          showError('启动失败：' + error);
         });
       }
-      backendUrlReady.then(function () {
+
+      // 先获取动态端口。启动失败时直接显示 Rust 返回的错误。
+      Promise.resolve().then(function () {
+        return window.__TAURI__.core.invoke('get_backend_url');
+      }).then(function (url) {
+        BACKEND_URL = url;
         poll();
+      }).catch(function (error) {
+        showError('启动失败：' + error);
       });
     }
   </script>

@@ -5,16 +5,21 @@
     python start_back_end.py --port 8991
     python start_back_end.py --port 8991 --root-dir ./data
 
-Tauri 侧通过 Rust spawn 传入 --port 和 EMS_ROOT_DIR 环境变量。
-stdout/stderr 由 Rust 侧 Stdio::null() 统一抑制，Python 层无需处理。
+Tauri 通过 --port 和 EMS_ROOT_DIR 指定端口与运行目录。
+MSI 升级时通过 EMS_MSI_LEGACY_ROOT 提供旧数据的位置。
 """
 
 from __future__ import annotations
 
 import argparse
+from configparser import ConfigParser
+from configparser import Error as ConfigError
+import json
 import os
 from pathlib import Path
+import shutil
 import sys
+import tempfile
 
 
 def _parse_args() -> argparse.Namespace:
@@ -40,6 +45,92 @@ def _bundled_path(name: str) -> Path:
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
         return Path(sys._MEIPASS) / name
     return Path(__file__).resolve().parent / name
+
+
+def _copy_legacy_path(source: Path, target: Path) -> None:
+    if target.exists():
+        return
+    if source.is_dir():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(source, target, copy_function=shutil.copyfile)
+    elif source.is_file():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+
+
+def _migrate_msi_runtime(legacy: Path, root: Path) -> None:
+    """Copy the legacy data before exposing the new root to normal initialization."""
+    if root.exists():
+        return
+    root.parent.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(prefix=".msi-migration-", dir=root.parent) as temp:
+        staged = Path(temp) / "runtime"
+        staged.mkdir()
+
+        def relocate(path: Path, *, sqlite: bool = False) -> str | None:
+            source = (legacy / path).resolve()
+            if source == legacy or not source.is_relative_to(legacy):
+                # Custom storage outside the installation remains in place.
+                return str(source) if not path.is_absolute() else None
+
+            relative = source.relative_to(legacy)
+            _copy_legacy_path(source, staged / relative)
+            if sqlite:
+                for suffix in ("-wal", "-shm", "-journal"):
+                    _copy_legacy_path(
+                        source.with_name(source.name + suffix),
+                        (staged / relative).with_name(source.name + suffix),
+                    )
+            return str(root / relative) if path.is_absolute() else None
+
+        for item in ("data", "config", "upload", "plan"):
+            _copy_legacy_path(legacy / item, staged / item)
+
+        legacy_config = legacy / "config.ini"
+        if not legacy_config.is_file():
+            legacy_config = legacy / "etc" / "config.ini"
+        staged_config = staged / "config.ini"
+        _copy_legacy_path(legacy_config, staged_config)
+        if staged_config.is_file():
+            config = ConfigParser(interpolation=None)
+            try:
+                config.read(staged_config, encoding="utf-8")
+            except (ConfigError, UnicodeError):
+                pass  # Preserve malformed files for the existing config loader.
+            else:
+                sqlite_path = config.get("database", "sqlite_path", fallback="")
+                if (
+                    sqlite_path
+                    and config.get("database", "type", fallback="sqlite").lower() == "sqlite"
+                    and (relocated := relocate(Path(sqlite_path), sqlite=True))
+                ):
+                    config.set("database", "sqlite_path", relocated)
+                    with staged_config.open("w", encoding="utf-8") as stream:
+                        config.write(stream)
+
+        storage_config = staged / "config" / "storage.json"
+        if storage_config.is_file():
+            try:
+                paths = json.loads(storage_config.read_text(encoding="utf-8"))
+            except ValueError:
+                paths = None
+            if isinstance(paths, dict):
+                original = paths.copy()
+                for key, value in original.items():
+                    if isinstance(value, str) and value.strip():
+                        path = Path(os.path.expandvars(value.strip())).expanduser()
+                        if relocated := relocate(path):
+                            paths[key] = relocated
+                if paths != original:
+                    storage_config.write_text(json.dumps(paths, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+        # On Windows rename fails if another process has already published the destination.
+        try:
+            staged.rename(root)
+        except FileExistsError:
+            if not root.is_dir():
+                raise
 
 
 def _prepare_runtime_root(root_dir: Path) -> None:
@@ -94,7 +185,11 @@ def _activate_runtime_config(root_dir: Path):
 if __name__ == "__main__":
     args = _parse_args()
     root_dir = _get_root_dir(args.root_dir).expanduser().resolve(strict=False)
+    if legacy_root := os.environ.get("EMS_MSI_LEGACY_ROOT"):
+        _migrate_msi_runtime(Path(legacy_root).resolve(), root_dir)
     _prepare_runtime_root(root_dir)
+    if legacy_root:
+        os.chdir(root_dir)
     Config = _activate_runtime_config(root_dir)
 
     # Late imports keep CLI parsing and runtime root setup deterministic.
