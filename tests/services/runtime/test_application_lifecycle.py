@@ -4,9 +4,82 @@ import json
 import threading
 from types import SimpleNamespace
 
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
+from fastapi.staticfiles import StaticFiles
 
 import src.device_controller as controller_module
+
+
+def test_first_page_is_served_while_runtime_routes_are_loading(tmp_path, monkeypatch):
+    app_module = import_module("src.web.app")
+    building_routes = threading.Event()
+    release_routes = threading.Event()
+
+    def build_routes():
+        building_routes.set()
+        assert release_routes.wait(timeout=5)
+        router = APIRouter()
+        router.add_api_route("/api/runtime-probe", lambda: {"ready": True}, methods=["GET"])
+        return router
+
+    async def initialize_controller(_application):
+        return SimpleNamespace(device_list=[])
+
+    async def skip_goose():
+        return None
+
+    monkeypatch.setattr(app_module, "_build_runtime_router", build_routes)
+    monkeypatch.setattr(app_module, "_init_device_controller", initialize_controller)
+    monkeypatch.setattr(app_module, "_init_goose_manager", skip_goose)
+    from src.device.core.connection.persistence import connection_persistence
+    from src.device.core.monitoring_trends import MonitoringTrendHistory
+
+    monkeypatch.setattr(connection_persistence, "start", lambda: None)
+    monkeypatch.setattr(connection_persistence, "stop", lambda: None)
+    monkeypatch.setattr(MonitoringTrendHistory, "start", lambda *_: None)
+
+    application = app_module.create_app()
+    (tmp_path / "index.html").write_text("<main>EMS Simulate</main>", encoding="utf-8")
+    application.mount("/", StaticFiles(directory=tmp_path, html=True))
+
+    async def get(path):
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.4"},
+            "method": "GET",
+            "scheme": "http",
+            "path": path,
+            "query_string": b"",
+            "headers": [],
+        }
+        messages = []
+
+        async def receive():
+            await asyncio.Future()
+
+        async def send(message):
+            messages.append(message)
+
+        await asyncio.wait_for(application(scope, receive, send), timeout=2)
+        assert messages[0]["status"] == 200
+        return b"".join(message.get("body", b"") for message in messages[1:])
+
+    async def scenario():
+        async with application.router.lifespan_context(application):
+            try:
+                assert await asyncio.to_thread(building_routes.wait, 2)
+                assert json.loads(await get("/api/health"))["data"]["status"] == "initializing"
+                assert b"EMS Simulate" in await get("/")
+                assert not application.state.init_task.done()
+                runtime_request = asyncio.create_task(get("/api/runtime-probe"))
+                completed, _ = await asyncio.wait((runtime_request,), timeout=0.05)
+                assert not completed
+            finally:
+                release_routes.set()
+
+            assert json.loads(await runtime_request) == {"ready": True}
+
+    asyncio.run(scenario())
 
 
 def test_concurrent_controller_requests_share_one_initialization(monkeypatch):

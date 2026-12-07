@@ -4,35 +4,39 @@ from dataclasses import asdict
 from datetime import UTC
 import time
 
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from src import __version__
-from src.device.core.monitoring_trends import MonitoringTrendHistory
 from src.proto.iec61850.core.exceptions import Iec61850Error
 from src.tools.subnet_scan import SubnetScanner
-from src.web.api.channel import channel_router
-from src.web.api.device import device_router
-from src.web.api.device_group import device_group_router
-from src.web.api.dlt698 import router as dlt698_router
 from src.web.api.exceptions import BizError
 from src.web.api.log_router import log_router
-from src.web.api.modeling import router as modeling_router
-from src.web.api.monitoring import monitoring_router
 from src.web.api.network_interfaces import router as network_interfaces_router
-from src.web.api.opcua import opcua_router
-from src.web.api.point import point_mapping_router, point_router, point_tree_router
 from src.web.api.schemas import BaseResponse
 from src.web.api.schemas.response_codes import DEFAULT_MESSAGES, Code
-from src.web.api.scl.router import router as scl_router
-from src.web.api.settings import settings_router
 from src.web.api.tools import tools_router
 from src.web.copy_tasks import DeviceCopyTaskManager
 from src.web.log import log
 from src.web.point_import_tasks import PointImportTaskManager
+
+
+class _RuntimeWebSocketGuard:
+    """Let WebSocket clients connect as soon as their routes have been installed."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "websocket":
+            routes_ready = getattr(scope["app"].state, "runtime_routes_ready", None)
+            if routes_ready is not None:
+                await routes_ready.wait()
+        await self.app(scope, receive, send)
 
 
 async def initialization_guard(request: Request, call_next):
@@ -78,7 +82,7 @@ async def lifespan(application: FastAPI):
     application.state.initialized = False
     application.state.initialization_error = None
     application.state.device_load_progress = None
-    application.state.monitoring_trends = MonitoringTrendHistory()
+    application.state.runtime_routes_ready = asyncio.Event()
     init_task = asyncio.create_task(
         _background_init(application),
         name="backend-initialization",
@@ -111,6 +115,7 @@ def create_app():
 
     # 配置CORS
     app.middleware("http")(initialization_guard)
+    app.add_middleware(_RuntimeWebSocketGuard)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -142,22 +147,15 @@ def create_app():
     #         log.debug(f"[{trace_id}] {request.method} {request.url.path} -> {response.status_code} ({cost:.1f}ms)")
     #     return response
 
-    # 注册路由
-    app.include_router(channel_router)
-    app.include_router(device_router)
-    app.include_router(monitoring_router)
-    app.include_router(point_router)
-    app.include_router(point_mapping_router)
-    app.include_router(point_tree_router)
-    app.include_router(device_group_router)
-    app.include_router(scl_router)
-    app.include_router(modeling_router)
-    app.include_router(settings_router)
     app.include_router(tools_router)
     app.include_router(log_router)
     app.include_router(network_interfaces_router)
-    app.include_router(opcua_router)
-    app.include_router(dlt698_router)
+    app.add_api_route("/api/health", health_check, methods=["GET"])
+    app.add_exception_handler(BizError, biz_exception_handler)
+    app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+    app.add_exception_handler(Iec61850Error, iec61850_exception_handler)
+    app.add_exception_handler(Exception, global_exception_handler)
 
     # 初始化应用状态
     app.state.initialized = False
@@ -172,10 +170,6 @@ def create_app():
     return app
 
 
-app = create_app()
-
-
-@app.get("/api/health")
 async def health_check(request: Request):
     """HTTP 200 表示 Web 服务可访问，设备初始化状态通过响应数据报告。"""
     application = request.app
@@ -234,6 +228,51 @@ async def health_check(request: Request):
     return BaseResponse(code=Code.SUCCESS, message="服务正常", data=health_data).model_dump()
 
 
+def _build_runtime_router() -> APIRouter:
+    """Import protocol and database modules with their routes on a worker thread."""
+    from src.web.api.channel import channel_router
+    from src.web.api.device import device_router
+    from src.web.api.device_group import device_group_router
+    from src.web.api.dlt698 import router as dlt698_router
+    from src.web.api.modeling import router as modeling_router
+    from src.web.api.monitoring import monitoring_router
+    from src.web.api.opcua import opcua_router
+    from src.web.api.point import point_mapping_router, point_router, point_tree_router
+    from src.web.api.scl.router import router as scl_router
+    from src.web.api.settings import settings_router
+
+    router = APIRouter()
+    for runtime_router in (
+        channel_router,
+        device_router,
+        monitoring_router,
+        point_router,
+        point_mapping_router,
+        point_tree_router,
+        device_group_router,
+        scl_router,
+        modeling_router,
+        settings_router,
+        opcua_router,
+        dlt698_router,
+    ):
+        router.include_router(runtime_router)
+    return router
+
+
+async def _load_runtime_routes(application: FastAPI) -> None:
+    try:
+        if not getattr(application.state, "runtime_routes_registered", False):
+            router = await asyncio.to_thread(_build_runtime_router)
+            # Publish the complete table on the event loop, ahead of the catch-all static mount.
+            application.router.routes = [*router.routes, *application.router.routes]
+            application.state.runtime_routes_registered = True
+    finally:
+        routes_ready = getattr(application.state, "runtime_routes_ready", None)
+        if routes_ready is not None:
+            routes_ready.set()
+
+
 async def _init_device_controller(application: FastAPI):
     """后台初始化设备控制器"""
     from src.device_controller import DeviceLoadProgress, get_device_controller
@@ -270,8 +309,12 @@ async def _background_init(application: FastAPI):
     log.info("开始后台初始化...")
 
     try:
-        from src.device.core.connection.persistence import connection_persistence
+        await _load_runtime_routes(application)
 
+        from src.device.core.connection.persistence import connection_persistence
+        from src.device.core.monitoring_trends import MonitoringTrendHistory
+
+        application.state.monitoring_trends = MonitoringTrendHistory()
         await asyncio.to_thread(connection_persistence.start)
 
         # 1. 初始化设备控制器
@@ -379,7 +422,6 @@ def _trace_id(request: Request) -> str:
     return getattr(request.state, "trace_id", "-")
 
 
-@app.exception_handler(BizError)
 async def biz_exception_handler(request: Request, exc: BizError):
     """业务异常：按异常自身声明的 code / http_status 返回"""
     message = f"[{_trace_id(request)}] 业务异常: {exc.message} (code={exc.code})"
@@ -390,7 +432,6 @@ async def biz_exception_handler(request: Request, exc: BizError):
     return _error_response(exc.code, exc.message, exc.data, exc.http_status)
 
 
-@app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     """Pydantic 请求参数校验失败：返回 422 + 字段级错误详情"""
     errors = exc.errors()
@@ -407,7 +448,6 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     return _error_response(Code.VALIDATION_ERROR, summary, {"errors": errors}, 422)
 
 
-@app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     """Starlette/FastAPI HTTP 异常（404 路由不存在、405 方法不允许等）"""
     code = exc.status_code
@@ -416,7 +456,6 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     return _error_response(code, message, None, code)
 
 
-@app.exception_handler(Iec61850Error)
 async def iec61850_exception_handler(request: Request, exc: Iec61850Error):
     """IEC 61850 协议层异常：映射为友好提示，不泄露内部堆栈"""
     exc_type = type(exc).__name__
@@ -429,7 +468,6 @@ async def iec61850_exception_handler(request: Request, exc: Iec61850Error):
     )
 
 
-@app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     """兜底异常处理器：仅返回通用提示，完整信息写日志"""
     import traceback
@@ -442,6 +480,9 @@ async def global_exception_handler(request: Request, exc: Exception):
         None,
         500,
     )
+
+
+app = create_app()
 
 
 if __name__ == "__main__":
