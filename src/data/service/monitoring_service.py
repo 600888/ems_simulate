@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+import json
 from typing import Literal
 
 from sqlalchemy import delete, select, update
@@ -11,6 +12,7 @@ from src.data.controller.db import local_session
 from src.data.model import Channel, Dlt698Point, MonitoringEntry, OpcUaPoint, PointYc, PointYx
 from src.data.model.monitoring_entry import MonitoringIec61850Point
 from src.data.service.monitoring_iec61850 import model_points, point_key
+from src.data.service.point_mapping_service import PointMappingService
 from src.data.service.point_protocol_filter import looks_like_iec61850
 
 Source = Literal["yc", "yx", "opcua", "dlt698"]
@@ -210,6 +212,45 @@ def entries(ids: list[int] | None = None, *, pinned_only: bool = False) -> list[
         if pinned_only:
             query = query.where(MonitoringEntry.pinned.is_(True))
         return list(session.scalars(query))
+
+
+def entry_mappings(entry: MonitoringEntry) -> list[dict]:
+    display = entry_data(entry)
+    identity = (display["device_name"], display["code"])
+    result = []
+    for mapping in PointMappingService.get_all_mappings():
+        target = {"device_name": mapping["device_name"], "point_code": mapping["target_point_code"]}
+        target_matches = (target["device_name"], target["point_code"]) == identity
+        try:
+            configured = json.loads(mapping["source_point_codes"])
+        except (TypeError, ValueError):
+            configured = []
+        sources = []
+        for source in configured if isinstance(configured, list) else ():
+            if isinstance(source, str):
+                source = {"device_name": target["device_name"], "point_code": source}
+            if isinstance(source, dict) and source.get("device_name") and source.get("point_code"):
+                sources.append(
+                    {
+                        "device_name": source["device_name"],
+                        "point_code": source["point_code"],
+                        "alias": source.get("alias") or source["point_code"],
+                    }
+                )
+        source_matches = any((source["device_name"], source["point_code"]) == identity for source in sources)
+        if target_matches or source_matches:
+            result.append(
+                {
+                    "id": mapping["id"],
+                    "target": target,
+                    "sources": sources,
+                    "formula": mapping["formula"],
+                    "enabled": mapping["enable"],
+                    "is_source": source_matches,
+                    "is_target": target_matches,
+                }
+            )
+    return result
 
 
 def _lock_board_writes(session: Session) -> None:

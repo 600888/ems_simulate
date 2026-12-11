@@ -151,7 +151,9 @@ const doHealthCheck = async () => {
   if (!stopped) {
     timer = setTimeout(
       doHealthCheck,
-      initializing.value || restarting.value ? 1000 : 5000,
+      !backendHealth.value || initializing.value || restarting.value
+        ? 1000
+        : 5000,
     );
   }
 };

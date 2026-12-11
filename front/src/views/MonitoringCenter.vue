@@ -24,6 +24,7 @@ import {
   type MonitorStatus,
 } from "@/api/monitoringApi";
 import { getApiErrorMessage } from "@/api/http";
+import MonitoringPointDetails from "@/components/monitoring/MonitoringPointDetails.vue";
 import MonitoringPointPicker from "@/components/monitoring/MonitoringPointPicker.vue";
 import MonitoringTrend from "@/components/monitoring/MonitoringTrend.vue";
 import { useMonitoringBoard } from "@/composables/useMonitoringBoard";
@@ -45,6 +46,7 @@ const {
   clearEntries,
 } = useMonitoringBoard();
 const picker = ref(false);
+const detailId = ref<number>();
 const search = ref("");
 const deviceFilter = ref("");
 type StatusFilter = "all" | "normal" | "pending" | "abnormal";
@@ -80,6 +82,9 @@ const rows = computed(() =>
           Number(newPoints.value.has(left.id)) ||
         left.id - right.id,
     ),
+);
+const detailPoint = computed(
+  () => rows.value.find((row) => row.id === detailId.value) ?? null,
 );
 
 const isAbnormal = (status: MonitorStatus) =>
@@ -257,6 +262,7 @@ async function rowAction(action: "pin" | "remove", point: BoardRow) {
 
 onDeactivated(() => {
   picker.value = false;
+  detailId.value = undefined;
 });
 onUnmounted(() => clearTimeout(highlightTimer));
 </script>
@@ -447,6 +453,14 @@ onUnmounted(() => clearTimeout(highlightTimer));
                 :unit="point.unit"
               />
             </div>
+            <el-button
+              class="monitoring-center__card-details"
+              link
+              type="primary"
+              @click="detailId = point.id"
+            >
+              {{ t("monitoring.details") }}
+            </el-button>
           </article>
         </div>
       </section>
@@ -572,11 +586,14 @@ onUnmounted(() => clearTimeout(highlightTimer));
           </el-table-column>
           <el-table-column
             :label="t('monitoring.actions')"
-            :width="locale === 'zh-CN' ? 214 : 270"
+            :width="locale === 'zh-CN' ? 292 : 330"
             :fixed="effectiveViewportWidth >= 900 ? 'right' : false"
           >
             <template #default="{ row }">
               <div class="monitoring-center__row-actions">
+                <el-button size="small" @click="detailId = row.id">
+                  {{ t("monitoring.details") }}
+                </el-button>
                 <el-button
                   :type="row.pinned ? 'success' : 'primary'"
                   size="small"
@@ -620,6 +637,11 @@ onUnmounted(() => clearTimeout(highlightTimer));
       </section>
     </template>
 
+    <MonitoringPointDetails
+      :point="detailPoint"
+      @close="detailId = undefined"
+      @written="loadEntries"
+    />
     <MonitoringPointPicker
       v-if="picker"
       @close="picker = false"
@@ -931,6 +953,10 @@ onUnmounted(() => clearTimeout(highlightTimer));
   width: 24px;
   height: 24px;
   padding: 0;
+}
+
+.monitoring-center__card-details {
+  align-self: flex-start;
 }
 
 .monitoring-center__card-title h3,

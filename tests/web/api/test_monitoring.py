@@ -10,7 +10,8 @@ from sqlalchemy import delete, inspect, update
 from sqlalchemy.orm import sessionmaker
 
 from src.data.controller.db_controller import DbController
-from src.data.model import Channel, Dlt698Point, MonitoringEntry, OpcUaPoint, PointYc, PointYx
+from src.data.dao import point_mapping_dao
+from src.data.model import Channel, Dlt698Point, MonitoringEntry, OpcUaPoint, PointMapping, PointYc, PointYx
 from src.data.model.monitoring_entry import MonitoringIec61850Point
 from src.data.service import monitoring_service as board
 from src.device.auto_read.models import AutoReadConfig
@@ -18,22 +19,28 @@ from src.device.core import monitoring_trends
 from src.device.core.device import Device
 from src.device.core.monitoring_trends import MonitoringTrendHistory
 from src.device.core.point.point_manager import PointManager
+from src.device.core.point.point_operator import PointOperator
 from src.device.protocol.dlt698_handler import Dlt698Handler
 from src.device.protocol.dnp3_handler import DNP3ClientHandler
 from src.device.protocol.iec104_handler import IEC104ClientHandler
+from src.device.protocol.modbus_handler import ModbusClientHandler, ModbusServerHandler
 from src.device.protocol.opcua_handler import OpcUaClientHandler
 from src.enums.modbus_def import ProtocolType
 from src.enums.point_data import Yc, Yx
 from src.proto.dlt698.codec import to_native
 from src.proto.dlt698.runtime import Dlt698Runtime
 from src.proto.dlt698.schema import Data, Dlt698Config, Point
+from src.web.api.exceptions import ValidationError
 from src.web.api.monitoring import (
     AddMonitorEntries,
     MonitorSnapshotRequest,
+    MonitorValueUpdate,
     add_entries,
     clear_entries,
+    entry_details,
     list_candidates,
     remove_entry,
+    set_entry_value,
     snapshots,
     trends,
 )
@@ -94,6 +101,93 @@ def storage(tmp_path, monkeypatch):
         )
     yield factory
     controller.close_db()
+
+
+@pytest.mark.asyncio
+async def test_monitoring_value_targets_exact_station_and_rechecks_client_access(storage):
+    entry_id = board.add_entries([board.PointReference(11, "yc", 21)])["added"][0]
+    first = Yc(code="P", address="0x1", rtu_addr="1")
+    second = Yc(code="P", address="0x1", rtu_addr="2")
+    manager = PointManager()
+    manager.add_point(1, first)
+    manager.add_point(2, second)
+    handler = ModbusServerHandler()
+    handler.write_value_async = AsyncMock(return_value=True)
+    device = SimpleNamespace(
+        protocol_handler=handler,
+        protocol_type=ProtocolType.ModbusTcpServer,
+        point_manager=manager,
+        is_protocol_running=lambda: True,
+        log=SimpleNamespace(info=lambda _: None),
+    )
+    device.point_operator = PointOperator(device)
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(device_controller=SimpleNamespace(get_device_by_id=lambda _: device)))
+    )
+
+    await set_entry_value(entry_id, MonitorValueUpdate(value="42"), request)
+    handler.write_value_async.assert_awaited_once_with(second, 42)
+    assert first.value == 0 and second.value == 42
+
+    client = ModbusClientHandler()
+    client.write_value_async = AsyncMock(return_value=True)
+    device.protocol_handler = client
+    device.protocol_type = ProtocolType.ModbusTcpClient
+    second.func_code = 4
+    with pytest.raises(ValidationError, match="不可写"):
+        await set_entry_value(entry_id, MonitorValueUpdate(value="50"), request)
+    client.write_value_async.assert_not_awaited()
+    assert second.value == 42
+    second.func_code = 3
+    await set_entry_value(entry_id, MonitorValueUpdate(value="50"), request)
+    client.write_value_async.assert_awaited_once_with(second, 50)
+
+
+@pytest.mark.asyncio
+async def test_monitoring_details_show_formula_from_both_endpoints(storage, monkeypatch):
+    ids = board.add_entries([board.PointReference(11, "yc", 20), board.PointReference(12, "yx", 20)])["added"]
+    with storage.begin() as session:
+        session.add(
+            PointMapping(
+                device_name="MTR-01",
+                target_point_code="P",
+                source_point_codes='[{"device_name":"PCS-01","point_code":"P","alias":"power"}]',
+                formula="power > 10",
+                enable=False,
+            )
+        )
+    monkeypatch.setattr(point_mapping_dao, "local_session", storage)
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(device_controller=SimpleNamespace(get_device_by_id=lambda _: None)))
+    )
+    source, target = [(await entry_details(entry_id, request)).data for entry_id in ids]
+    assert source["write_type"] is None
+    assert source["mappings"][0]["is_source"] and target["mappings"][0]["is_target"]
+    assert not source["mappings"][0]["enabled"]
+    assert source["mappings"][0]["sources"][0]["alias"] == "power"
+    assert target["mappings"][0]["formula"] == "power > 10"
+
+
+@pytest.mark.asyncio
+async def test_monitoring_opcua_client_checks_live_node_access(storage):
+    entry_id = board.add_entries([board.PointReference(13, "opcua", 20)])["added"][0]
+    handler = OpcUaClientHandler()
+    handler.client = SimpleNamespace(
+        writable_point_node=AsyncMock(return_value=("ns=4;s=Relay", "Boolean")),
+        write=AsyncMock(),
+    )
+    device = SimpleNamespace(protocol_handler=handler, is_protocol_running=lambda: True)
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(device_controller=SimpleNamespace(get_device_by_id=lambda _: device)))
+    )
+    await set_entry_value(entry_id, MonitorValueUpdate(value=False), request)
+    handler.client.writable_point_node.assert_awaited_once_with("urn:plant", "ns=2;s=Relay")
+    handler.client.write.assert_awaited_once_with("ns=4;s=Relay", False)
+
+    handler.client.writable_point_node.return_value = None
+    with pytest.raises(ValidationError, match="不可写"):
+        await set_entry_value(entry_id, MonitorValueUpdate(value=True), request)
+    handler.client.write.assert_awaited_once()
 
 
 def test_cross_device_idempotent_commit_and_removed_source_identity(storage):

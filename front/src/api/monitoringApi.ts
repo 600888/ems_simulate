@@ -44,6 +44,25 @@ export interface MonitorSnapshot extends MonitorEntry {
   sampled_at: string | null;
 }
 
+interface MappingPoint {
+  device_name: string;
+  point_code: string;
+}
+
+export interface MonitoringDetails {
+  write_type: string | null;
+  write_error: string | null;
+  mappings: {
+    id: number;
+    target: MappingPoint;
+    sources: (MappingPoint & { alias: string })[];
+    formula: string;
+    enabled: boolean;
+    is_source: boolean;
+    is_target: boolean;
+  }[];
+}
+
 interface AddResult {
   added: number[];
   already_added: number[];
@@ -55,6 +74,28 @@ export function pointReferenceKey(point: PointReference): string {
 }
 
 const base = "/api/monitoring";
+
+export async function getMonitoringDetails(
+  id: number,
+  signal: AbortSignal,
+): Promise<MonitoringDetails> {
+  const { data } = await instance.get(`${base}/entries/${id}/details`, {
+    signal,
+    silentErrors: true,
+  });
+  return data.data;
+}
+
+export async function setMonitoringValue(
+  id: number,
+  value: string | boolean,
+): Promise<void> {
+  await instance.put(
+    `${base}/entries/${id}/value`,
+    { value },
+    { silentErrors: true },
+  );
+}
 
 export async function getMonitoringEntries(
   signal?: AbortSignal,

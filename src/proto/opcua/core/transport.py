@@ -617,6 +617,17 @@ class UaClientCore:
         await node.write_value(value, variant_type)
         return await self.read(node_id)
 
+    async def scalar_write_type(self, node_id: str) -> str | None:
+        node = self._node(node_id)
+        if (
+            await node.read_node_class() == ua.NodeClass.Variable
+            and await node.read_value_rank() == -1
+            and ua.AccessLevel.CurrentWrite in await node.get_user_access_level()
+            and ua.AccessLevel.CurrentWrite in await node.get_access_level()
+        ):
+            return (await node.read_data_type_as_variant_type()).name
+        return None
+
 
 class UaServerCore:
     def __init__(

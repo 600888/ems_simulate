@@ -78,6 +78,11 @@ class OpcUaClient(UaFacade):
     async def write(self, node_id: str, value: Any) -> dict[str, Any]:
         return await self._core.write(node_id, value)
 
+    async def writable_point_node(self, namespace_uri: str, node_id: str) -> tuple[str, str] | None:
+        resolved = await self._core.resolve_node_id(namespace_uri, node_id)
+        data_type = await self._core.scalar_write_type(resolved)
+        return (resolved, data_type) if data_type else None
+
     async def read_history(
         self,
         node_id: str,

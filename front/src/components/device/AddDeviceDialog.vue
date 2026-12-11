@@ -267,7 +267,7 @@
 </template>
 
 <script lang="ts" setup>
-import { ref, computed, reactive, watch, onMounted, nextTick } from "vue";
+import { ref, computed, reactive, watch, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElMessage, type FormInstance, type FormRules } from "element-plus";
 import { Check, View } from "@element-plus/icons-vue";
@@ -540,23 +540,26 @@ const rules = computed<FormRules>(() => {
   return base;
 });
 
-// 生命周期与监听
-onMounted(async () => {
+async function loadDeviceFormOptions() {
   try {
-    const config = await getProtocolConfig();
-    protocols.value = config.protocols;
-    await loadSerialPorts();
+    if (protocols.value.length === 0) {
+      const config = await getProtocolConfig();
+      protocols.value = config.protocols;
+    }
+    serialPorts.value = await getSerialPorts();
   } catch (e) {
     console.error("加载系统配置失败", e);
   }
-});
+}
 
+// 对话框随侧边栏挂载，打开后再请求表单选项。
 watch(
   () => props.visible,
-  async (val) => {
-    if (val) {
+  async (visible) => {
+    if (visible) {
       activeTab.value = "basic";
       clearPendingPointFiles();
+      void loadDeviceFormOptions();
       await loadDeviceGroups();
       if (!isEditMode.value) {
         resetForm();
@@ -564,14 +567,15 @@ watch(
       }
     }
   },
+  { immediate: true },
 );
 
 watch(
-  () => [props.visible, props.channelId],
-  async ([v, c]) => {
-    if (v && c) {
+  [() => props.visible, () => props.channelId],
+  async ([visible, channelId]) => {
+    if (visible && channelId) {
       clearPendingPointFiles();
-      await loadChannelData(c as number);
+      await loadChannelData(channelId);
     }
   },
   { immediate: true },
@@ -618,14 +622,11 @@ watch(mediaType, (value) => {
 });
 
 // 核心逻辑
-const loadDeviceGroups = async () => {
+async function loadDeviceGroups() {
   deviceGroupOptions.value = await getAllDeviceGroups();
-};
-const loadSerialPorts = async () => {
-  serialPorts.value = await getSerialPorts();
-};
+}
 
-const loadChannelData = async (id: number) => {
+async function loadChannelData(id: number) {
   const requestId = ++channelLoadRequest;
   loadingChannel.value = true;
   try {
@@ -682,7 +683,7 @@ const loadChannelData = async (id: number) => {
   } finally {
     if (requestId === channelLoadRequest) loadingChannel.value = false;
   }
-};
+}
 
 const resetForm = () => {
   dlt698PointMode.value = "standard";

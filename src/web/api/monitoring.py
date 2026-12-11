@@ -1,14 +1,17 @@
 """API for the shared point monitoring board."""
 
 import asyncio
+from decimal import DecimalException
 from typing import Annotated, Literal
 
+from asyncua import ua
+from dlt698.errors import Dlt698Error
 from fastapi import APIRouter, Query, Request
-from pydantic import BaseModel, Field, PositiveInt
+from pydantic import BaseModel, Field, PositiveInt, StrictBool, StringConstraints
 
 from src.data.service import monitoring_service as board
-from src.device.core.monitoring import read_snapshots
-from src.web.api.exceptions import NotFoundError
+from src.device.core.monitoring import monitoring_write_type, read_snapshots, write_monitoring_value
+from src.web.api.exceptions import NotFoundError, OperationError, ValidationError
 from src.web.api.schemas import BaseResponse
 
 monitoring_router = APIRouter(prefix="/api/monitoring", tags=["监控中台"])
@@ -26,6 +29,17 @@ class MonitorSnapshotRequest(BaseModel):
 
 class MonitorEntryUpdate(BaseModel):
     pinned: bool
+
+
+class MonitorValueUpdate(BaseModel):
+    value: Annotated[str, StringConstraints(strict=True, max_length=87384)] | StrictBool
+
+
+async def _get_entry(entry_id: int):
+    entries = await asyncio.to_thread(board.entries, [entry_id])
+    if not entries:
+        raise NotFoundError("监控点位不存在")
+    return entries[0]
 
 
 @monitoring_router.get("/channels/{channel_id}/candidates", response_model=BaseResponse)
@@ -70,6 +84,32 @@ async def set_pinned(entry_id: PositiveInt, body: MonitorEntryUpdate, request: R
         raise NotFoundError("监控点位不存在")
     if not body.pinned:
         request.app.state.monitoring_trends.discard(entry_id)
+    return BaseResponse(data=True)
+
+
+@monitoring_router.get("/entries/{entry_id}/details", response_model=BaseResponse)
+async def entry_details(entry_id: PositiveInt, request: Request):
+    entry = await _get_entry(entry_id)
+    mappings = await asyncio.to_thread(board.entry_mappings, entry)
+    write_type, write_error = None, None
+    try:
+        write_type = await monitoring_write_type(request.app.state.device_controller, entry)
+    except (ValueError, RuntimeError, OSError, ua.UaError) as exc:
+        write_error = str(exc) or type(exc).__name__
+    return BaseResponse(data={"mappings": mappings, "write_type": write_type, "write_error": write_error})
+
+
+@monitoring_router.put("/entries/{entry_id}/value", response_model=BaseResponse)
+async def set_entry_value(entry_id: PositiveInt, body: MonitorValueUpdate, request: Request):
+    entry = await _get_entry(entry_id)
+    try:
+        await write_monitoring_value(request.app.state.device_controller, entry, body.value)
+    except DecimalException as exc:
+        raise ValidationError("请输入有效数值") from exc
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+    except (RuntimeError, OSError, ua.UaError, Dlt698Error) as exc:
+        raise OperationError(str(exc) or "测点写入失败") from exc
     return BaseResponse(data=True)
 
 

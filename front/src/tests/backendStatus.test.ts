@@ -1,5 +1,9 @@
 import { checkBackendStatus } from "@/utils/tauri";
 import { invoke } from "@tauri-apps/api/core";
+import {
+  backendHealth,
+  deviceStartupBlocked,
+} from "@/composables/backendStartup";
 
 jest.mock("@/i18n", () => ({
   __esModule: true,
@@ -26,6 +30,7 @@ function setPage(url: string, desktop = false) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  backendHealth.value = undefined;
   globalThis.fetch = fetchMock;
   fetchMock.mockResolvedValue({
     ok: true,
@@ -100,7 +105,26 @@ test("desktop process readiness can confirm a failed HTTP probe", async () => {
   setPage("http://tauri.localhost", true);
   fetchMock.mockRejectedValueOnce(new Error("Connection refused"));
   invokeMock.mockResolvedValueOnce(true);
-  expect((await checkBackendStatus()).online).toBe(true);
+  const status = await checkBackendStatus();
+  expect(status.online).toBe(true);
+  backendHealth.value = status.health ?? null;
+  expect(deviceStartupBlocked.value).toBe(true);
+});
+
+test("device views wait for explicit readiness and remain available during device operations", () => {
+  expect(deviceStartupBlocked.value).toBe(true);
+
+  backendHealth.value = { status: "initializing", device_initialization: null };
+  expect(deviceStartupBlocked.value).toBe(true);
+
+  backendHealth.value = { status: "ok", device_initialization: null };
+  expect(deviceStartupBlocked.value).toBe(false);
+
+  backendHealth.value = { status: "busy", device_initialization: null };
+  expect(deviceStartupBlocked.value).toBe(false);
+
+  backendHealth.value = { status: "failed", device_initialization: null };
+  expect(deviceStartupBlocked.value).toBe(true);
 });
 
 test("web service stays online while devices are being initialized", async () => {

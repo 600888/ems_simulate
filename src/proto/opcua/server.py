@@ -87,6 +87,9 @@ class OpcUaServer(UaFacade):
     async def write(self, node_id: str, value: Any) -> dict:
         return await self._core.write(node_id, value)
 
+    async def write_local_scalar(self, node_id: str, value: Any) -> dict:
+        return await self._core.write_simulated(node_id, value)
+
     async def reset_values(self) -> int:
         return await cast(AddressSpacePlugin, self._registry.feature("address_space")).reset_values()
 
