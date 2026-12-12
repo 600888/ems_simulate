@@ -31,6 +31,10 @@ features:
     details: Vue3 + TypeScript 构建的 Web 管理界面，操作直观便捷
 ---
 
+<script setup>
+import DocComments from './.vitepress/components/DocComments.vue'
+</script>
+
 ## 技术栈
 
 | 层次 | 技术 |
@@ -68,6 +72,8 @@ cd front && npm install && npm run dev
 # 启动后端服务
 python start_back_end.py
 ```
+
+<DocComments />
 
 <style>
 :root {

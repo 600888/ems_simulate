@@ -9,8 +9,7 @@ export default {
     Layout() {
         return h(DefaultTheme.Layout, null, {
             'nav-bar-content-after': () => h(NavBarStats),
-            'doc-after': () => h(DocComments),
-            'home-features-after': () => h('div', { class: 'home-comments' }, h(DocComments))
+            'doc-after': () => h(DocComments)
         })
     }
 }
