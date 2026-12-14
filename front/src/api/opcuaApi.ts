@@ -15,6 +15,7 @@ export interface OpcUaPoint {
   namespace_uri: string;
   data_type: string;
   sampling_interval_ms: number;
+  simulate_method: string;
   initial_value: boolean | number;
   related_code: string | null;
 }

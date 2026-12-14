@@ -320,7 +320,11 @@
                   {{ t(rule.enabled ? "opcua.enabled" : "opcua.disabled") }}
                 </dd>
               </div>
-              <template v-if="rule.kind !== 'fixed'"
+              <template
+                v-if="
+                  rule.kind !== 'fixed' &&
+                  (details?.data_type ?? definition?.data_type) !== 'Boolean'
+                "
                 ><div>
                   <dt>{{ t("opcua.minimum") }}</dt>
                   <dd>{{ rule.minimum }}</dd>
@@ -329,7 +333,7 @@
                   <dt>{{ t("opcua.maximum") }}</dt>
                   <dd>{{ rule.maximum }}</dd>
                 </div></template
-              ><template v-if="rule.kind === 'sine'"
+              ><template v-if="['sine', 'pulse', 'ramp'].includes(rule.kind)"
                 ><div>
                   <dt>{{ t("opcua.periodSeconds") }}</dt>
                   <dd>{{ rule.period_s }}</dd>

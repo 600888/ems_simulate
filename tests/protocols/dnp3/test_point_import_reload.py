@@ -27,5 +27,5 @@ async def test_dnp3_import_rebuilds_protocol_point_database(protocol_type, was_r
     ) as reload_mock:
         await _sync_imported_points(request, 67)
 
-    reload_mock.assert_awaited_once_with(controller, 67, is_start=was_running)
+    reload_mock.assert_awaited_once_with(controller, 67, is_start=was_running, use_point_table_methods=True)
     device.importDataPointFromChannel.assert_not_called()

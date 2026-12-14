@@ -15,16 +15,24 @@ from src.proto.opcua.plugins.base import PluginContext
 def rule_value(rule: Rule, elapsed: float, data_type: str, rng: random.Random) -> Any:
     if rule.kind == "fixed":
         return validate_value(data_type, rule.value)
-    if rule.kind == "sine":
-        phase = 2 * math.pi * ((elapsed + rule.offset_s) % rule.period_s) / rule.period_s
-        value = rule.minimum + (rule.maximum - rule.minimum) * (1 + math.sin(phase)) / 2
-    elif rule.kind == "random":
+    if rule.kind == "random":
+        if data_type == "Boolean":
+            return bool(rng.getrandbits(1))
         value = rng.uniform(rule.minimum, rule.maximum)
-    else:
+    elif rule.kind == "step":
         steps = math.floor(max(0, elapsed + rule.offset_s) / (rule.interval_ms / 1000))
         span = rule.maximum - rule.minimum
-        value = rule.minimum if span == 0 else rule.minimum + (steps * rule.step) % (span + abs(rule.step))
-        value = min(rule.maximum, value)
+        distance = min(span, (steps * abs(rule.step)) % (span + abs(rule.step))) if span else 0
+        value = rule.maximum - distance if rule.step < 0 else rule.minimum + distance
+    else:
+        phase = ((elapsed + rule.offset_s) % rule.period_s) / rule.period_s
+        if rule.kind == "pulse":
+            if data_type == "Boolean":
+                return phase < 0.5
+            value = rule.maximum if phase < 0.5 else rule.minimum
+        else:
+            fraction = (1 + math.sin(2 * math.pi * phase)) / 2 if rule.kind == "sine" else phase
+            value = rule.minimum + (rule.maximum - rule.minimum) * fraction
     return validate_value(data_type, round(value) if data_type in INTEGER_RANGES else value)
 
 
@@ -48,6 +56,8 @@ class SimulationPlugin:
             definition = self._definitions.get(rule.node_id)
             if definition is None:
                 raise ValueError(f"模拟节点不存在: {rule.node_id}")
+            if definition["data_type"] == "Boolean" and rule.kind in ("random", "pulse"):
+                continue
             if rule.kind != "fixed" and definition["data_type"] not in {*INTEGER_RANGES, "Float", "Double"}:
                 raise ValueError("波形模拟仅适用于数值标量")
             rule_value(rule, 0, definition["data_type"], self._rng)

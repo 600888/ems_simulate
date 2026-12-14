@@ -79,6 +79,7 @@ class DbController:
             self._migrate_channel_point_table_mode_schema()
             self._migrate_channel_change_tracking_schema()
             self._migrate_dnp3_point_config_schema()
+            self._migrate_point_simulation_schema()
             self._migrate_monitoring_schema()
             self._migrate_iec104_command_mode_schema()
             self._migrate_goose_schema()
@@ -166,6 +167,7 @@ class DbController:
             self._migrate_channel_point_table_mode_schema()
             self._migrate_channel_change_tracking_schema()
             self._migrate_dnp3_point_config_schema()
+            self._migrate_point_simulation_schema()
             self._migrate_monitoring_schema()
             self._migrate_iec104_command_mode_schema()
             self._migrate_goose_schema()
@@ -319,6 +321,22 @@ class DbController:
             if "dnp3_config" not in columns:
                 with engine.begin() as conn:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN dnp3_config TEXT"))
+
+    def _migrate_point_simulation_schema(self) -> None:
+        """Keep the previous random default for existing installations."""
+        if not self.db_config:
+            return
+        from sqlalchemy import inspect, text
+
+        engine = self.db_config.engine
+        inspector = inspect(engine)
+        tables = set(inspector.get_table_names())
+        with engine.begin() as conn:
+            for table in ("point_yc", "point_yx", "point_yk", "point_yt", "opcua_point"):
+                if table in tables and "simulate_method" not in {c["name"] for c in inspector.get_columns(table)}:
+                    conn.execute(
+                        text(f"ALTER TABLE {table} ADD COLUMN simulate_method VARCHAR(24) NOT NULL DEFAULT 'Random'")
+                    )
 
     def _backfill_legacy_dlt645_standard_tables(self) -> None:
         """Recognize legacy standard tables by their complete DI code set."""

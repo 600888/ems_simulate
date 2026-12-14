@@ -204,8 +204,8 @@ export const opcuaZhCN = {
   simulationInvalidParameters:
     "请输入有效参数：更新间隔为 50–3600000 ms，周期为 0–86400 s（大于 0），偏移为 ±86400 s",
   simulationInvalidRange: "模拟下限不能大于上限",
-  simulationNumericOnly: "随机、正弦和步进模拟仅适用于数值变量",
-  simulationRuleLimit: "最多可选择 1000 个模拟变量",
+  simulationNumericOnly: "该模拟方法不适用于此变量类型",
+  simulationRuleLimit: "最多可选择 40000 个模拟变量",
   simulationError: "模拟异常",
   simulationPaused: "已暂停",
   simulationResumed: "模拟已恢复",
@@ -224,7 +224,7 @@ export const opcuaZhCN = {
   itemSettings: "监控项设置",
   revisedParameters: "服务器修订参数",
   simulationHint:
-    "支持固定值、随机数、正弦波与步进递增；保存规则后在线生效，并保留暂停状态。",
+    "支持定值、随机、脉冲、正弦波、斜坡和步进。负步长表示自减。保存后在线生效并保留暂停状态。",
   subscriptionHint:
     "发布间隔与采样间隔以服务器修订值为准；自动重连后恢复订阅。",
   securityDescription: "端点安全、受信任证书和身份认证",
@@ -283,7 +283,9 @@ export const opcuaZhCN = {
   emptyPoints: "点表中没有可导入的测点",
   channelSavedWithoutPoints: "设备已保存，点表未导入；可在设备页继续导入。",
   deviceFormPointsHint:
-    "请选择 OPC UA 专用 .xlsx 点表（遥测、遥信、遥控、遥调四个 Sheet）。保存设备后预检并确认导入；服务端支持在线更新。",
+    "请选择包含遥测、遥信、遥控、遥调的 OPC UA .xlsx 点表。保存设备后预检并确认导入。服务端按“模拟方法”生成规则，留空默认随机模拟。",
+  importRulesHint:
+    "服务端按“模拟方法”生成规则。留空或缺少该列默认随机模拟，选择“不模拟”可移除规则。覆盖导入会更新表内测点的规则。",
   exportPoints: "导出 Excel 点表",
   clientPointsHint: "客户端点表仅保存在本地，不会创建或删除远端服务器节点。",
   serverPointsHint:
@@ -406,6 +408,8 @@ export const opcuaZhCN = {
   random: "随机",
   sine: "正弦",
   step: "步进",
+  pulse: "脉冲",
+  ramp: "斜坡",
   minimum: "下限",
   maximum: "上限",
   periodSeconds: "周期(s)",
@@ -687,8 +691,8 @@ export const opcuaEnUS: Record<keyof typeof opcuaZhCN, string> = {
     "Enter valid parameters: interval 50–3600000 ms, period greater than 0 and at most 86400 s, offset within ±86400 s.",
   simulationInvalidRange: "Minimum cannot exceed maximum",
   simulationNumericOnly:
-    "Random, sine and step simulation require numeric variables",
-  simulationRuleLimit: "Select at most 1000 simulation variables",
+    "This simulation method is unavailable for the variable type",
+  simulationRuleLimit: "Select at most 40,000 simulation variables",
   simulationError: "Simulation error",
   simulationPaused: "Paused",
   simulationResumed: "Simulation resumed",
@@ -708,7 +712,7 @@ export const opcuaEnUS: Record<keyof typeof opcuaZhCN, string> = {
   itemSettings: "Monitored item settings",
   revisedParameters: "Server revised parameters",
   simulationHint:
-    "Supports fixed, random, sine and step values. Saved rules apply online and preserve the pause state.",
+    "Supports fixed, random, pulse, sine, ramp and step values. Negative steps count down. Saved rules apply online and preserve the pause state.",
   subscriptionHint:
     "Publishing and sampling intervals use server revised values. Subscriptions resume after automatic reconnection.",
   securityDescription:
@@ -773,7 +777,9 @@ export const opcuaEnUS: Record<keyof typeof opcuaZhCN, string> = {
   channelSavedWithoutPoints:
     "Device saved without importing points. You can import them from its device page.",
   deviceFormPointsHint:
-    "Select an OPC UA .xlsx workbook with the four template sheets. Review and confirm the import after saving the device. Server points can be updated online.",
+    "Select an OPC UA .xlsx workbook with the four template sheets. Confirm the import after saving the device. The server creates rules from simulate_method. Blank cells default to Random.",
+  importRulesHint:
+    "The server creates rules from simulate_method. Blank cells and missing columns default to Random. None removes the rule. Overwriting updates rules for the imported points.",
   exportPoints: "Export Excel points",
   clientPointsHint:
     "Client points are stored locally. Importing or deleting them does not modify remote server nodes.",
@@ -901,6 +907,8 @@ export const opcuaEnUS: Record<keyof typeof opcuaZhCN, string> = {
   random: "Random",
   sine: "Sine",
   step: "Step",
+  pulse: "Pulse",
+  ramp: "Ramp",
   minimum: "Minimum",
   maximum: "Maximum",
   periodSeconds: "Period (s)",

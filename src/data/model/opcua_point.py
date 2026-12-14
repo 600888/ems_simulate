@@ -26,6 +26,7 @@ class OpcUaPoint(Base):
     namespace_uri: Mapped[str] = mapped_column(String(255), nullable=False)
     data_type: Mapped[str] = mapped_column(String(32), nullable=False)
     sampling_interval_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    simulate_method: Mapped[str] = mapped_column(String(24), nullable=False, default="Random", server_default="Random")
     unit: Mapped[str | None] = mapped_column(String(64), nullable=True)
     scale_mul: Mapped[float | None] = mapped_column(Float, nullable=True)
     scale_add: Mapped[float | None] = mapped_column(Float, nullable=True)

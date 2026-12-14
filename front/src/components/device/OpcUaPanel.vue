@@ -119,6 +119,18 @@
             show-overflow-tooltip
           />
           <el-table-column
+            prop="simulate_method"
+            :label="t('pointSimulator.method')"
+            width="145"
+            show-overflow-tooltip
+          >
+            <template #default="{ row }">{{
+              METHOD_LABEL_KEY[row.simulate_method]
+                ? t(METHOD_LABEL_KEY[row.simulate_method])
+                : "—"
+            }}</template>
+          </el-table-column>
+          <el-table-column
             :label="t('opcua.lastValue')"
             width="120"
             show-overflow-tooltip
@@ -413,6 +425,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { METHOD_LABEL_KEY } from "@/constants/pointSimulation";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { showError } from "@/api/http";
 import { formatBeijingDateTime } from "@/utils/opcuaTime";
@@ -745,6 +758,9 @@ async function saveConfig() {
   }
 }
 
+watch(activeTab, (tab) => {
+  if (tab === "points" && props.role === "server") void loadPoints();
+});
 watch(
   () => props.channelId,
   () => {

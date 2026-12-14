@@ -49,6 +49,7 @@ class YtService:
             for item in result:
                 point = cls._create_point(item, protocol_type)
                 if point:
+                    point.simulate_method = item.get("simulate_method", "Random")
                     point_list.append(point)
 
             return point_list
@@ -66,6 +67,7 @@ class YtService:
             for item in result:
                 point = cls._create_point(item, protocol_type)
                 if point:
+                    point.simulate_method = item.get("simulate_method", "Random")
                     point_list.append(point)
 
             return point_list

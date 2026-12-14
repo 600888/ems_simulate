@@ -361,6 +361,7 @@ async def _copy_device(
                 "iec_common_address": point.get("iec_common_address"),
                 "iec_cot": point.get("iec_cot", 3),
                 "iec_type_id": point.get("iec_type_id"),
+                "simulate_method": point.get("simulate_method", "Random"),
                 "iec_quality": point.get("iec_quality", 0),
                 "iec_command_mode": point.get("iec_command_mode", "DIRECT"),
                 "fc": point.get("fc"),

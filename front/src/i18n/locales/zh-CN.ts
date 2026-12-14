@@ -332,7 +332,8 @@ export default {
       "默认关闭。保存后，开启将启用全部测点的变化回溯，关闭将禁用全部测点的变化回溯；新导入的测点也按此配置生效。",
     pointFile: "测点表格",
     selectExcel: "选择 Excel 文件",
-    excelTip: "支持 .xlsx 格式，包含遥测/遥信/遥控/遥调 四个 sheet",
+    excelTip:
+      "支持 .xlsx 的遥测、遥信、遥控和遥调工作表。可在“模拟方法”列填写自增模拟、脉冲模拟、不模拟等。留空或缺少该列时默认随机模拟。",
     dlt645PointTable: "DL/T645 点表",
     dlt645PointMode: "点表模式",
     dlt645Standard: "标准点表",

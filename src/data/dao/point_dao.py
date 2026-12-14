@@ -385,6 +385,7 @@ class PointDao:
                     iec_type_id=point_data.get("iec_type_id"),
                     iec_quality=point_data.get("iec_quality", 0),
                     fc=point_data.get("fc"),
+                    simulate_method=point_data.get("simulate_method", "Random"),
                     dnp3_config=_serialize_dnp3_config(point_data, 0),
                     enable=point_data.get("enable", True),
                 )
@@ -415,6 +416,7 @@ class PointDao:
                     iec_type_id=point_data.get("iec_type_id"),
                     iec_quality=point_data.get("iec_quality", 0),
                     fc=point_data.get("fc"),
+                    simulate_method=point_data.get("simulate_method", "Random"),
                     dnp3_config=_serialize_dnp3_config(point_data, 1),
                     enable=point_data.get("enable", True),
                 )
@@ -447,6 +449,7 @@ class PointDao:
                     iec_quality=point_data.get("iec_quality", 0),
                     fc=point_data.get("fc"),
                     iec_command_mode=point_data.get("iec_command_mode", "DIRECT"),
+                    simulate_method=point_data.get("simulate_method", "Random"),
                     dnp3_config=_serialize_dnp3_config(point_data, 2),
                     enable=point_data.get("enable", True),
                 )
@@ -486,6 +489,7 @@ class PointDao:
                     iec_quality=point_data.get("iec_quality", 0),
                     fc=point_data.get("fc"),
                     iec_command_mode=point_data.get("iec_command_mode", "DIRECT"),
+                    simulate_method=point_data.get("simulate_method", "Random"),
                     dnp3_config=_serialize_dnp3_config(point_data, 3),
                     enable=point_data.get("enable", True),
                 )
@@ -546,6 +550,7 @@ class PointDao:
                             iec_type_id=point_data.get("iec_type_id"),
                             iec_quality=point_data.get("iec_quality", 0),
                             fc=point_data.get("fc"),
+                            simulate_method=point_data.get("simulate_method", "Random"),
                             dnp3_config=_serialize_dnp3_config(point_data, 0),
                             enable=point_data.get("enable", True),
                         )
@@ -565,6 +570,7 @@ class PointDao:
                             iec_type_id=point_data.get("iec_type_id"),
                             iec_quality=point_data.get("iec_quality", 0),
                             fc=point_data.get("fc"),
+                            simulate_method=point_data.get("simulate_method", "Random"),
                             dnp3_config=_serialize_dnp3_config(point_data, 1),
                             enable=point_data.get("enable", True),
                         )
@@ -586,6 +592,7 @@ class PointDao:
                             iec_quality=point_data.get("iec_quality", 0),
                             fc=point_data.get("fc"),
                             iec_command_mode=point_data.get("iec_command_mode", "DIRECT"),
+                            simulate_method=point_data.get("simulate_method", "Random"),
                             dnp3_config=_serialize_dnp3_config(point_data, 2),
                             enable=point_data.get("enable", True),
                         )
@@ -614,6 +621,7 @@ class PointDao:
                             iec_quality=point_data.get("iec_quality", 0),
                             fc=point_data.get("fc"),
                             iec_command_mode=point_data.get("iec_command_mode", "DIRECT"),
+                            simulate_method=point_data.get("simulate_method", "Random"),
                             dnp3_config=_serialize_dnp3_config(point_data, 3),
                             enable=point_data.get("enable", True),
                         )

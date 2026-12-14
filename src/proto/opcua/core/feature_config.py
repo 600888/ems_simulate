@@ -4,11 +4,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+MAX_SIMULATION_RULES = 40000  # Four point sheets with up to 10,000 rows each.
+
 
 class Rule(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     node_id: str = Field(min_length=1, max_length=512)
-    kind: Literal["fixed", "random", "sine", "step"] = "sine"
+    kind: Literal["fixed", "random", "sine", "step", "pulse", "ramp"] = "sine"
     minimum: float = 0
     maximum: float = 100
     period_s: float = Field(default=10, gt=0, le=86400)
@@ -28,7 +30,7 @@ class Rule(BaseModel):
 
 class SimulationConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    rules: list[Rule] = Field(default_factory=list, max_length=1000)
+    rules: list[Rule] = Field(default_factory=list, max_length=MAX_SIMULATION_RULES)
 
     @model_validator(mode="after")
     def unique(self):

@@ -35,46 +35,32 @@ async def _sync_imported_points(request: Request, channel_id: int, *, rebuild: b
         log.warning(f"导入点表后未找到内存设备 (ID: {channel_id})，需要手动加载或重启")
         return
 
-    if device.protocol_type in (
-        ProtocolType.Iec104Server,
-        ProtocolType.Iec104Client,
-        ProtocolType.Iec101Server,
-        ProtocolType.Iec101Client,
-    ):
-        was_running = device.is_protocol_running()
-        auto_read_status = device.get_auto_read_status()
-        auto_read_config = (
-            device.auto_read_manager.current_config()
-            if device.protocol_type in (ProtocolType.Iec104Client, ProtocolType.Iec101Client)
-            and auto_read_status.get("state") == "running"
-            else None
-        )
-        new_device = await reload_device_instance(device_controller, channel_id, is_start=False)
-        if was_running and not await new_device.start():
-            raise RuntimeError("IEC104 设备重建后恢复启动失败")
-        if auto_read_config is not None:
-            await new_device.start_auto_read(auto_read_config)
-        return
-
-    if device.protocol_type == ProtocolType.Iec61850Server:
-        was_running = device.is_protocol_running()
+    was_running = device.is_protocol_running()
+    if rebuild or device.protocol_type == ProtocolType.Iec61850Server:
         await reload_device_instance(device_controller, channel_id, is_start=was_running)
         return
 
     if device.protocol_type in (ProtocolType.Dnp3Server, ProtocolType.Dnp3Client):
-        # DNP3 的点不仅存在于 PointManager，还会在初始化时注册到底层
-        # Outstation 点库 / Master 点映射中。仅重复导入 PointManager 会保留
-        # 旧点并让协议层继续使用导入前的点库，因此必须完整重建设备。
-        was_running = device.is_protocol_running()
-        await reload_device_instance(device_controller, channel_id, is_start=was_running)
+        await reload_device_instance(device_controller, channel_id, is_start=was_running, use_point_table_methods=True)
         return
 
-    if rebuild:
-        # Standard-table replacement must discard every stale in-memory point.
-        was_running = device.is_protocol_running()
-        await reload_device_instance(device_controller, channel_id, is_start=was_running)
-    else:
-        await asyncio.to_thread(device.importDataPointFromChannel, channel_id, device.protocol_type)
+    # 整表替换必须丢弃旧测点和模拟器。旧实例释放端口后，再启动新实例。
+    was_simulating = device.isSimulationRunning()
+    auto_read = (
+        device.auto_read_manager.current_config()
+        if was_running and device.get_auto_read_status().get("state") == "running"
+        else None
+    )
+    new_device = await reload_device_instance(
+        device_controller, channel_id, is_start=False, use_point_table_methods=True
+    )
+    if was_running:
+        if not await new_device.start():
+            raise RuntimeError("设备重建后恢复启动失败")
+        if auto_read is not None:
+            await new_device.start_auto_read(auto_read)
+        if was_simulating:
+            new_device.startSimulation()
 
 
 def _resolve_goose_import_mode(goose_import_mode: str, auto_create_goose: bool) -> str:

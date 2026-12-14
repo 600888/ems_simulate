@@ -11,9 +11,13 @@ from sqlalchemy import delete, func, or_, select
 from src.data.controller.db import local_session
 from src.data.model.channel import Channel
 from src.data.model.opcua_config import OpcUaConfig
+from src.data.model.opcua_feature import OpcUaFeature
 from src.data.model.opcua_node import OpcUaNode
 from src.data.model.opcua_point import OpcUaPoint
+from src.enums.point_data import SimulateMethod
+from src.proto.opcua.core.feature_config import MAX_SIMULATION_RULES
 from src.proto.opcua.point_excel import ExcelError, ParsedPoints, export_point_excel, parse_point_excel
+from src.proto.opcua.point_rules import point_rule, rule_method
 
 
 class PointImportError(ValueError):
@@ -53,6 +57,7 @@ _POINT_FIELDS = (
     "namespace_uri",
     "data_type",
     "sampling_interval_ms",
+    "simulate_method",
     "unit",
     "scale_mul",
     "scale_add",
@@ -63,6 +68,39 @@ _POINT_FIELDS = (
     "command_type",
     "related_code",
 )
+
+
+def _rules(feature: OpcUaFeature | None) -> dict[str, dict]:
+    return {rule["node_id"]: rule for rule in feature.config.get("rules", [])} if feature else {}
+
+
+def _point_records(session, channel_id: int, records) -> list[dict[str, Any]]:
+    points = [{"id": point.id, **{field: getattr(point, field) for field in _POINT_FIELDS}} for point in records]
+    if points and session.get(Channel, channel_id).conn_type == 2:
+        # The server rule editor can change or remove rules after import.
+        rules = _rules(session.get(OpcUaFeature, (channel_id, "simulation")))
+        for point in points:
+            point["simulate_method"] = rule_method(rules.get(point["node_id"]))
+    return points
+
+
+def _sync_rules(session, channel_id: int, removed: set[str], rows: list[dict] | None = None) -> None:
+    feature = session.get(OpcUaFeature, (channel_id, "simulation"))
+    rules = _rules(feature)
+    for node_id in removed:
+        rules.pop(node_id, None)
+    for row in rows or ():
+        node_id = row["node_id"]
+        rule = point_rule(row, rules.get(node_id))
+        if rule is None:
+            rules.pop(node_id, None)
+        else:
+            rules[node_id] = rule
+    config = {"rules": list(rules.values())}
+    if feature:
+        feature.config = config
+    elif rules:
+        session.add(OpcUaFeature(channel_id=channel_id, name="simulation", config=config))
 
 
 def _inspect_session(session, channel_id: int, parsed: ParsedPoints) -> ImportInspection:
@@ -120,6 +158,13 @@ def _inspect_session(session, channel_id: int, parsed: ParsedPoints) -> ImportIn
         target = incoming_by_code.get(point.related_code)
         if target and target["point_type"] != (1 if point.point_type == 2 else 0):
             errors.append(ExcelError("*", 0, "测点编码", f"覆盖将使已有测点 {point.point_code} 的反馈点类型不匹配"))
+    if role == "server" and not errors:
+        remaining = set(_rules(session.get(OpcUaFeature, (channel_id, "simulation"))))
+        remaining.difference_update(by_code[code].node_id for code in incoming_by_code if code in by_code)
+        remaining.difference_update(row["node_id"] for row in parsed.rows)
+        incoming = sum(row["simulate_method"] != SimulateMethod.NoSimulation.value for row in parsed.rows)
+        if len(remaining) + incoming > MAX_SIMULATION_RULES:
+            errors.append(ExcelError("*", 0, "模拟方法", f"每个服务端最多支持 {MAX_SIMULATION_RULES} 条模拟规则"))
     return ImportInspection(parsed, errors, conflicts, role)
 
 
@@ -142,6 +187,7 @@ class OpcUaPointImportService:
             )
             if channel.conn_type == 2:
                 point_node_ids = select(OpcUaPoint.node_id).where(OpcUaPoint.channel_id == channel_id)
+                _sync_rules(session, channel_id, set(session.scalars(point_node_ids)))
                 session.execute(
                     delete(OpcUaNode).where(OpcUaNode.channel_id == channel_id, OpcUaNode.node_id.in_(point_node_ids))
                 )
@@ -167,9 +213,7 @@ class OpcUaPointImportService:
                 .where(OpcUaPoint.channel_id == channel_id)
                 .order_by(OpcUaPoint.point_type, OpcUaPoint.point_code)
             ).all()
-            points = [
-                {"id": point.id, **{field: getattr(point, field) for field in _POINT_FIELDS}} for point in records
-            ]
+            points = _point_records(session, channel_id, records)
         return export_point_excel(points)
 
     @staticmethod
@@ -210,9 +254,7 @@ class OpcUaPointImportService:
                 "total": total,
                 "offset": offset,
                 "limit": limit,
-                "points": [
-                    {"id": point.id, **{field: getattr(point, field) for field in _POINT_FIELDS}} for point in records
-                ],
+                "points": _point_records(session, channel_id, records),
             }
 
     @staticmethod
@@ -234,6 +276,7 @@ class OpcUaPointImportService:
             if dependent is not None:
                 raise ValueError("测点仍被遥控或遥调点引用")
             if channel.conn_type == 2:
+                _sync_rules(session, channel_id, {point.node_id})
                 node = session.scalar(
                     select(OpcUaNode).where(OpcUaNode.channel_id == channel_id, OpcUaNode.node_id == point.node_id)
                 )
@@ -285,6 +328,7 @@ class OpcUaPointImportService:
                     config.namespace_uri = uri
 
             created = updated = 0
+            removed_nodes = set()
             total = len(parsed.rows)
             if on_rows is not None:
                 on_rows(0, total)
@@ -298,6 +342,7 @@ class OpcUaPointImportService:
                 else:
                     old_node_id = point.node_id
                     if inspection.role == "server" and old_node_id != row["node_id"]:
+                        removed_nodes.add(old_node_id)
                         old_node = by_node.pop(old_node_id, None)
                         if old_node is not None:
                             session.delete(old_node)
@@ -322,6 +367,8 @@ class OpcUaPointImportService:
                             setattr(definition, key, value)
                 if on_rows is not None and (index % 100 == 0 or index == total):
                     on_rows(index, total)
+            if inspection.role == "server":
+                _sync_rules(session, channel_id, removed_nodes, parsed.rows)
         return {
             "created": created,
             "updated": updated,

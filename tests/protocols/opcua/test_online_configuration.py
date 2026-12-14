@@ -240,6 +240,7 @@ async def test_online_excel_import_overwrite_clear_and_nodeset_import(online_rou
         upper_limit=100,
         lower_limit=0,
         initial_value=5.0,
+        simulate_method="None",
     )
     try:
         await server.start()
@@ -263,7 +264,20 @@ async def test_online_excel_import_overwrite_clear_and_nodeset_import(online_rou
         )
         assert (await connection.get_node(point["node_id"]).read_browse_name()).Name == "Updated"
         assert (await client.read(point["node_id"]))["value"] == 5.0
+        content = export_point_excel([{**point, "simulate_method": "FixedValue", "initial_value": 10.0}])
+        inspection = (await api.preview_points(channel_id=2, file=upload(content, "points.xlsx"))).data
+        await api.apply_points(
+            request,
+            channel_id=2,
+            expected_sha256=inspection["sha256"],
+            mode="overwrite",
+            file=upload(content, "points.xlsx"),
+        )
+        async with asyncio.timeout(5):
+            while (await client.read(point["node_id"]))["value"] != 10.0:
+                await asyncio.sleep(0.05)
         await api.clear_points(api.ChannelRequest(channel_id=2), request)
+        assert OpcUaFeatureService.load(2)["simulation"]["rules"] == []
         assert (await client.read(point["node_id"]))["status_code"] == "BadNodeIdUnknown"
         assert (await client.read(NODE))["value"] == 0.0
         xml = (await server.export_nodeset()).replace(b"Power", b"ModelRenamed")

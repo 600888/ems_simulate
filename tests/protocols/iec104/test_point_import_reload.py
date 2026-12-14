@@ -48,7 +48,7 @@ class Iec104PointImportReloadTests(unittest.TestCase):
     def test_running_iec104_server_is_rebuilt_and_restarted(self):
         response, device, controller, reload_mock, new_device = self._import(ProtocolType.Iec104Server, True)
 
-        reload_mock.assert_awaited_once_with(controller, 7, is_start=False)
+        reload_mock.assert_awaited_once_with(controller, 7, is_start=False, use_point_table_methods=True)
         new_device.start.assert_awaited_once_with()
         device.importDataPointFromChannel.assert_not_called()
         self.assertEqual(response.data["total"], 10)
@@ -56,7 +56,7 @@ class Iec104PointImportReloadTests(unittest.TestCase):
     def test_stopped_iec104_client_is_rebuilt_without_starting(self):
         _response, device, controller, reload_mock, new_device = self._import(ProtocolType.Iec104Client, False)
 
-        reload_mock.assert_awaited_once_with(controller, 7, is_start=False)
+        reload_mock.assert_awaited_once_with(controller, 7, is_start=False, use_point_table_methods=True)
         new_device.start.assert_not_awaited()
         device.importDataPointFromChannel.assert_not_called()
 

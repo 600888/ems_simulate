@@ -5,6 +5,7 @@ Excel 需包含 4 个 sheet: 遥测, 遥信, 遥控, 遥调
 """
 
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 import json
 import os
 import re
@@ -22,6 +23,13 @@ from src.data.model.point_yt import PointYt
 from src.data.model.point_yx import PointYx
 from src.enums.modbus_register import Decode
 from src.proto.dnp3.point_config import Dnp3PointConfig
+from src.tools.point_simulation import METHOD_HEADERS, add_simulation_column, parse_simulate_method
+
+
+@dataclass(frozen=True)
+class _SheetLayout:
+    title: str
+    indices: dict[str, int]
 
 
 class ExcelPointImporter:
@@ -75,6 +83,7 @@ class ExcelPointImporter:
         "max_limit",  # 上限值
         "min_limit",  # 下限值
         "iec104_type",  # 104ASDU类型
+        "simulate_method",  # 模拟方法
     ]
 
     # 遥信表头
@@ -88,6 +97,7 @@ class ExcelPointImporter:
         "bit",  # 位偏移
         "reverse",  # 是否反转
         "iec104_type",  # 104ASDU类型
+        "simulate_method",  # 模拟方法
     ]
 
     # 遥控表头
@@ -102,6 +112,7 @@ class ExcelPointImporter:
         "command_type",  # 命令类型
         "related_yx_code",  # 关联遥信编码
         "iec104_type",  # 104ASDU类型
+        "simulate_method",  # 模拟方法
     ]
 
     # 遥调表头
@@ -118,6 +129,7 @@ class ExcelPointImporter:
         "min_limit",  # 下限值
         "related_yc_code",  # 关联遥测编码
         "iec104_type",  # 104ASDU类型
+        "simulate_method",  # 模拟方法
     ]
 
     def __init__(self, channel_id: int):
@@ -132,8 +144,10 @@ class ExcelPointImporter:
         self.yt_count = 0
 
     @staticmethod
-    def _header_indices(sheet: Worksheet) -> dict[str, int]:
+    def _header_indices(sheet: Worksheet | _SheetLayout) -> dict[str, int]:
         """返回去除首尾空白后的表头到列下标映射。"""
+        if isinstance(sheet, _SheetLayout):
+            return sheet.indices
         return {
             str(cell.value).strip(): index
             for index, cell in enumerate(sheet[1])
@@ -141,7 +155,7 @@ class ExcelPointImporter:
         }
 
     @classmethod
-    def _value_by_header(cls, sheet: Worksheet, row: tuple[Any, ...], *headers: str) -> Any:
+    def _value_by_header(cls, sheet: Worksheet | _SheetLayout, row: tuple[Any, ...], *headers: str) -> Any:
         indices = cls._header_indices(sheet)
         for header in headers:
             index = indices.get(header)
@@ -150,7 +164,15 @@ class ExcelPointImporter:
         return None
 
     @classmethod
-    def _iec104_type(cls, sheet: Worksheet, row: tuple[Any, ...]) -> str | None:
+    def _simulate_method(cls, sheet: _SheetLayout, row: tuple[Any, ...], excel_row: int) -> str:
+        value = cls._value_by_header(sheet, row, *METHOD_HEADERS)
+        try:
+            return parse_simulate_method(value, binary=sheet.title in ("遥信", "遥控"))
+        except ValueError as exc:
+            raise ValueError(f"{sheet.title}第 {excel_row} 行：{exc}") from exc
+
+    @classmethod
+    def _iec104_type(cls, sheet: Worksheet | _SheetLayout, row: tuple[Any, ...]) -> str | None:
         value = cls._value_by_header(sheet, row, "104ASDU类型", "IEC104类型")
         return str(value).strip() if value is not None and str(value).strip() else None
 
@@ -179,7 +201,7 @@ class ExcelPointImporter:
     @classmethod
     def _parse_dnp3_config(
         cls,
-        sheet: Worksheet,
+        sheet: Worksheet | _SheetLayout,
         row: tuple[Any, ...],
         frame_type: int,
         excel_row: int,
@@ -261,9 +283,11 @@ class ExcelPointImporter:
             total = sum(max(0, sheet.max_row - 1) for sheet, _ in sheets)
             completed = 0
 
-            def rows_for(sheet: Worksheet) -> Iterator[tuple[int, tuple[Any, ...]]]:
+            def rows_for(sheet: Worksheet, method_index: int | None) -> Iterator[tuple[int, tuple[Any, ...]]]:
                 nonlocal completed
                 for excel_row, row in enumerate(sheet.iter_rows(min_row=2, values_only=True), start=2):
+                    if method_index is not None:
+                        row = _move_method_to_end(row, method_index)
                     yield excel_row, row
                     completed += 1
                     if on_rows is not None and (completed % 100 == 0 or completed == total):
@@ -275,7 +299,16 @@ class ExcelPointImporter:
             with local_session() as session, session.begin():
                 self._clear_existing_points(session)
                 for sheet, import_sheet in sheets:
-                    import_sheet(session, sheet, rows_for(sheet))
+                    # Read headers just once per sheet, even for large point tables.
+                    names = tuple(str(cell.value or "").strip() for cell in sheet[1])
+                    methods = [i for i, name in enumerate(names) if name in METHOD_HEADERS]
+                    if len(methods) > 1:
+                        raise ValueError(f"{sheet.title}存在重复的模拟方法列")
+                    index = methods[0] if methods else None
+                    if index is not None:
+                        names = _move_method_to_end(names, index)
+                    layout = _SheetLayout(sheet.title, {name: i for i, name in enumerate(names) if name})
+                    import_sheet(session, layout, rows_for(sheet, index))
                     session.flush()
         finally:
             wb.close()
@@ -285,7 +318,7 @@ class ExcelPointImporter:
         )
         return (self.yc_count, self.yx_count, self.yk_count, self.yt_count)
 
-    def _import_yc(self, session: Session, sheet: Worksheet, rows: Iterator[tuple[int, tuple[Any, ...]]]) -> None:
+    def _import_yc(self, session: Session, sheet: _SheetLayout, rows: Iterator[tuple[int, tuple[Any, ...]]]) -> None:
         """导入遥测点"""
         for excel_row, row in rows:
             if not row[0]:  # 跳过空行
@@ -310,12 +343,13 @@ class ExcelPointImporter:
                 if len(row) > 9 and row[9] is not None and str(row[9]).strip() != ""
                 else calc_min,
                 iec_type_id=self._iec104_type(sheet, row),
+                simulate_method=self._simulate_method(sheet, row, excel_row),
                 dnp3_config=self._parse_dnp3_config(sheet, row, 0, excel_row),
             )
             session.add(point)
             self.yc_count += 1
 
-    def _import_yx(self, session: Session, sheet: Worksheet, rows: Iterator[tuple[int, tuple[Any, ...]]]) -> None:
+    def _import_yx(self, session: Session, sheet: _SheetLayout, rows: Iterator[tuple[int, tuple[Any, ...]]]) -> None:
         """导入遥信点"""
         for excel_row, row in rows:
             if not row[0]:
@@ -331,12 +365,13 @@ class ExcelPointImporter:
                 bit=int(row[6]) if row[6] else None,
                 reverse=bool(row[7]) if len(row) > 7 and row[7] else False,
                 iec_type_id=self._iec104_type(sheet, row),
+                simulate_method=self._simulate_method(sheet, row, excel_row),
                 dnp3_config=self._parse_dnp3_config(sheet, row, 1, excel_row),
             )
             session.add(point)
             self.yx_count += 1
 
-    def _import_yk(self, session: Session, sheet: Worksheet, rows: Iterator[tuple[int, tuple[Any, ...]]]) -> None:
+    def _import_yk(self, session: Session, sheet: _SheetLayout, rows: Iterator[tuple[int, tuple[Any, ...]]]) -> None:
         """导入遥控点"""
         for excel_row, row in rows:
             if not row[0]:
@@ -353,12 +388,13 @@ class ExcelPointImporter:
                 command_type=int(row[7]) if len(row) > 7 and row[7] else 0,
                 # related_yx_id 需要后续通过 code 查找
                 iec_type_id=self._iec104_type(sheet, row),
+                simulate_method=self._simulate_method(sheet, row, excel_row),
                 dnp3_config=self._parse_dnp3_config(sheet, row, 2, excel_row),
             )
             session.add(point)
             self.yk_count += 1
 
-    def _import_yt(self, session: Session, sheet: Worksheet, rows: Iterator[tuple[int, tuple[Any, ...]]]) -> None:
+    def _import_yt(self, session: Session, sheet: _SheetLayout, rows: Iterator[tuple[int, tuple[Any, ...]]]) -> None:
         """导入遥调点"""
         for excel_row, row in rows:
             if not row[0]:
@@ -386,10 +422,22 @@ class ExcelPointImporter:
                 else calc_min,
                 # related_yc_id 需要后续通过 code 查找
                 iec_type_id=self._iec104_type(sheet, row),
+                simulate_method=self._simulate_method(sheet, row, excel_row),
                 dnp3_config=self._parse_dnp3_config(sheet, row, 3, excel_row),
             )
             session.add(point)
             self.yt_count += 1
+
+
+def _move_method_to_end(row: tuple[Any, ...], index: int) -> tuple[Any, ...]:
+    """Keep the first ten legacy positional fields intact wherever the new column was inserted."""
+    fields = row[:index] + row[index + 1 :]
+    return fields + (None,) * max(0, 10 - len(fields)) + (row[index],)
+
+
+def _add_simulation_columns(workbook: Workbook) -> None:
+    for sheet in workbook:
+        add_simulation_column(sheet)
 
 
 def create_excel_template(file_path: str) -> None:
@@ -461,6 +509,7 @@ def create_excel_template(file_path: str) -> None:
         ]
     )
 
+    _add_simulation_columns(wb)
     wb.save(file_path)
     wb.close()
     print(f"模板已创建: {file_path}")
@@ -618,6 +667,7 @@ def create_sample_excel(file_path: str, protocol: str = "modbus") -> None:
     for row in sample_yt:
         ws_yt.append(row)
 
+    _add_simulation_columns(wb)
     wb.save(file_path)
     wb.close()
     print(f"示例文件已创建: {file_path}")

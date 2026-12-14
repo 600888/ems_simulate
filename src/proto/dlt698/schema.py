@@ -5,7 +5,9 @@ import math
 import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from src.tools.point_simulation import METHOD_HEADERS, parse_simulate_method
 
 
 class Model(BaseModel):
@@ -132,10 +134,12 @@ class Point(Model):
     standard: bool = False
     writable: bool = False
     initial_value: Data
+    simulate_method: str = Field("Random", validation_alias=AliasChoices(*METHOD_HEADERS))
     min_value_limit: float = Field(0, allow_inf_nan=False)
     max_value_limit: float = Field(100, allow_inf_nan=False)
 
     _oad = field_validator("oad")(address)
+    _method = field_validator("simulate_method", mode="before")(parse_simulate_method)
 
     @model_validator(mode="after")
     def matching_type(self):

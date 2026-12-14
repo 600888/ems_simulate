@@ -61,6 +61,7 @@ class BasePoint:
         self._func_code: int = int(func_code)
         self._name: str = name
         self._code: str = code
+        self.simulate_method = "Random"
         self._value: int = int(value)
         self._hex_value: str = decimal_to_hex_formatted(self._value)
         self._frame_type: int = frame_type

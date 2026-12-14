@@ -32,6 +32,7 @@ class PointYcDict(TypedDict):
     iec_cot: int | None
     iec_quality: int | None
     iec_type_id: str | None
+    simulate_method: str
     fc: str | None
     enable: bool
 
@@ -81,6 +82,9 @@ class PointYc(Base):
         String(8), nullable=True, comment="IEC61850功能约束(FC), 如MX/ST/CO/DC/CF/SF等"
     )
     dnp3_config: Mapped[str | None] = mapped_column(Text, nullable=True, comment="DNP3点级配置(JSON)")
+    simulate_method: Mapped[str] = mapped_column(
+        String(24), default="Random", server_default="Random", comment="模拟方法"
+    )
 
     enable: Mapped[bool] = mapped_column(Boolean, server_default="1", comment="是否启用")
 

@@ -335,7 +335,8 @@ export default {
       "Off by default. Saving enables or disables change history for all points, including newly imported points.",
     pointFile: "Point File",
     selectExcel: "Select Excel File",
-    excelTip: "Supports .xlsx format with YC/YX/YK/YT sheets",
+    excelTip:
+      "Use an .xlsx file with YC/YX/YK/YT sheets. The optional simulate_method column accepts values such as AutoIncrement, Pulse and None. Blank or missing entries default to Random.",
     dlt645PointTable: "DL/T645 Point Table",
     dlt645PointMode: "Point Table Mode",
     dlt645Standard: "Standard Point Table",

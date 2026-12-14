@@ -2,6 +2,7 @@ import {
   createSimulationRule,
   ruleToForm,
   serializeSimulationRule,
+  simulationKinds,
   SimulationRuleError,
 } from "@/utils/opcuaSimulation";
 import type { OpcUaVariable } from "@/api/opcuaApi";
@@ -56,6 +57,22 @@ describe("OPC UA simulation configuration", () => {
     expect(serializeSimulationRule(form, variable).kind).toBe("random");
   });
 
+  it("round-trips imported Boolean and numeric rules through the editor", () => {
+    const flag = {
+      ...variable,
+      data_type: "Boolean" as const,
+      initial_value: false,
+    };
+    expect(simulationKinds(flag)).toEqual(["fixed", "random", "pulse"]);
+    for (const node of [flag, variable]) {
+      for (const kind of simulationKinds(node)) {
+        const form = { ...createSimulationRule(node), kind, step: -1 };
+        const saved = serializeSimulationRule(form, node);
+        expect(serializeSimulationRule(ruleToForm(saved), node)).toEqual(saved);
+      }
+    }
+  });
+
   it("rejects missing nodes, invalid ranges, invalid intervals and incompatible waveforms", () => {
     const form = createSimulationRule(variable);
     expect(() => serializeSimulationRule(form, undefined)).toThrow(
@@ -70,7 +87,10 @@ describe("OPC UA simulation configuration", () => {
       ).toThrow("simulationInvalidParameters");
     }
     expect(() =>
-      serializeSimulationRule(form, { ...variable, data_type: "Boolean" }),
+      serializeSimulationRule(
+        { ...form, kind: "sine" },
+        { ...variable, data_type: "Boolean" },
+      ),
     ).toThrow("simulationNumericOnly");
     expect(() =>
       serializeSimulationRule(

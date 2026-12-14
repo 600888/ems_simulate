@@ -446,6 +446,7 @@ import {
   watch,
 } from "vue";
 import { useI18n } from "vue-i18n";
+import { METHOD_LABEL_KEY } from "@/constants/pointSimulation";
 import {
   Close,
   Refresh,
@@ -715,16 +716,6 @@ const FRAME_LABEL_KEY: Record<number, string> = {
   1: "table.frameTypeYX",
   2: "table.frameTypeYK",
   3: "table.frameTypeYT",
-};
-const METHOD_LABEL_KEY: Record<string, string> = {
-  None: "simConfig.methodNone",
-  FixedValue: "device.fixedValue",
-  Random: "device.random",
-  AutoIncrement: "device.autoIncrement",
-  AutoDecrement: "device.autoDecrement",
-  SineWave: "device.sineWave",
-  Ramp: "device.ramp",
-  Pulse: "device.pulse",
 };
 /** DLT645 数据标识前缀标签（与侧边栏 dlt645Tree 一致） */
 const DLT645_PREFIX_LABEL_KEY = [

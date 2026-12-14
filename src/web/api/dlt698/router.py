@@ -178,7 +178,7 @@ async def import_points(
             if sheet is None:
                 raise ValueError("工作簿为空")
             rows = sheet.iter_rows(values_only=True)
-            header = next(rows, ())
+            header = tuple(str(key).strip() if key is not None else "" for key in next(rows, ()))
             required = {"code", "name", "oad", "data_type", "initial_value"}
             if not required.issubset(set(header)):
                 raise ValueError("点表缺少必需列: " + ", ".join(sorted(required)))
@@ -195,7 +195,7 @@ async def import_points(
                     definition["initial_value"] = json.loads(definition["initial_value"])
                     definitions.append(Point.model_validate(definition))
                 except (ValueError, TypeError) as error:
-                    raise ValueError(f"第 {number} 行: {error}") from error
+                    raise ValueError(f"{sheet.title}第 {number} 行: {error}") from error
             if not definitions:
                 raise ValueError("点表没有数据")
             return definitions

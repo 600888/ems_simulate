@@ -2,12 +2,12 @@ import math
 import random
 import time
 
-from src.enums.point_data import SimulateMethod, Yc, Yt, Yx
+from src.enums.point_data import SimulateMethod, Yc, Yk, Yt, Yx
 
 
 class PointSimulator:
     def __init__(self, point, method, step):
-        self.point: Yc | Yt | Yx = point
+        self.point: Yc | Yt | Yx | Yk = point
         self.simulate_method = method
         self.step = step
         self.is_running = False
@@ -38,8 +38,8 @@ class PointSimulator:
 
         current_time = time.time()
 
-        if isinstance(self.point, Yx):
-            # 遥信点模拟
+        if isinstance(self.point, (Yx, Yk)):
+            # 遥信和遥控使用二值模拟
             if self.simulate_method == SimulateMethod.Random:
                 # 随机模拟：50%的概率改变状态
                 if random.random() < 0.5:

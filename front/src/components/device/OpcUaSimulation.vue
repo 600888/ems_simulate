@@ -186,6 +186,12 @@
                     :aria-label="t('simConfig.fixedValue')"
                     :placeholder="fixedPlaceholder(row.node_id)"
                   />
+                  <span
+                    v-else-if="
+                      nodeMap.get(row.node_id)?.data_type === 'Boolean'
+                    "
+                    >false / true</span
+                  >
                   <div v-else class="range-inputs">
                     <el-input-number
                       v-model="row.minimum"
@@ -434,13 +440,17 @@
               :placeholder="fixedPlaceholder(editor.node_id)"
           /></el-form-item>
           <template v-else>
-            <el-form-item :label="t('opcua.minimum')"
-              ><el-input-number v-model="editor.minimum" :controls="false"
-            /></el-form-item>
-            <el-form-item :label="t('opcua.maximum')"
-              ><el-input-number v-model="editor.maximum" :controls="false"
-            /></el-form-item>
-            <template v-if="editor.kind === 'sine'">
+            <template
+              v-if="nodeMap.get(editor.node_id)?.data_type !== 'Boolean'"
+            >
+              <el-form-item :label="t('opcua.minimum')"
+                ><el-input-number v-model="editor.minimum" :controls="false"
+              /></el-form-item>
+              <el-form-item :label="t('opcua.maximum')"
+                ><el-input-number v-model="editor.maximum" :controls="false"
+              /></el-form-item>
+            </template>
+            <template v-if="['sine', 'pulse', 'ramp'].includes(editor.kind)">
               <el-form-item :label="t('opcua.periodSeconds')"
                 ><el-input-number
                   v-model="editor.period_s"
@@ -517,7 +527,8 @@ import { showError } from "@/api/http";
 import { OpcUaScalarError } from "@/utils/opcuaValue";
 import {
   createSimulationRule,
-  isNumericVariable,
+  MAX_SIMULATION_RULES,
+  simulationKinds,
   ruleToForm,
   serializeSimulationRule,
   simulationValueText,
@@ -634,10 +645,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let pendingRead: Promise<void> | null = null;
 
 function kindsFor(id: string): SimulationKind[] {
-  const node = nodeMap.value.get(id);
-  return node && isNumericVariable(node)
-    ? ["fixed", "random", "sine", "step"]
-    : ["fixed"];
+  return simulationKinds(nodeMap.value.get(id));
 }
 function fixedPlaceholder(id: string) {
   const type = nodeMap.value.get(id)?.data_type;
@@ -650,7 +658,7 @@ function selectNode(node: OpcUaVariable, selected: boolean) {
   if (!canEdit.value) return;
   if (!selected) removeRule(node.node_id);
   else if (!ruleIds.value.has(node.node_id)) {
-    if (rules.value.length >= 1000)
+    if (rules.value.length >= MAX_SIMULATION_RULES)
       return void ElMessage.warning(t("opcua.simulationRuleLimit"));
     rules.value.push(createSimulationRule(node));
   }
@@ -661,7 +669,7 @@ function selectFiltered(selected: boolean) {
     const additions = filteredNodes.value.filter(
       (node) => !ruleIds.value.has(node.node_id),
     );
-    if (rules.value.length + additions.length > 1000)
+    if (rules.value.length + additions.length > MAX_SIMULATION_RULES)
       return void ElMessage.warning(t("opcua.simulationRuleLimit"));
     rules.value.push(...additions.map(createSimulationRule));
   } else {

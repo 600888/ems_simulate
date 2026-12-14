@@ -48,6 +48,33 @@ def _new_device(name: str = "dlt645-server"):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("method", [SimulateMethod.Random, SimulateMethod.SineWave])
+async def test_excel_reload_prioritizes_imported_method_but_keeps_step(method):
+    old, new = _new_device(), _new_device()
+    old.get_auto_read_status = Mock(return_value={})
+    old.isSimulationRunning = Mock(return_value=False)
+    for device, selected, step in [(old, SimulateMethod.FixedValue, 2), (new, method, 1)]:
+        device.protocol_type = ProtocolType.ModbusTcpServer
+        device.simulation_controller = SimulationController(device)
+        device.simulation_controller.add_point(Yc(code="power"), selected, step, is_running=True)
+    controller = _controller()
+    controller.get_device_by_id = lambda _id: old
+    with (
+        patch.object(helpers.ChannelService, "get_channel_by_id", return_value=_channel()),
+        patch.object(helpers.ChannelService, "get_protocol_type", return_value=new.protocol_type),
+        patch.object(
+            helpers, "get_device_builder", return_value=SimpleNamespace(makeGeneralDevice=Mock(return_value=new))
+        ),
+        patch.object(helpers, "configure_builder_network"),
+        patch.object(helpers.PointMappingService, "get_all_mappings", return_value=[]),
+    ):
+        await helpers.reload_device_instance(controller, 1, is_start=False, use_point_table_methods=True)
+    simulator = next(iter(new.simulation_controller.points.values()))
+    assert simulator.simulate_method is method
+    assert simulator.step == 2
+
+
+@pytest.mark.asyncio
 async def test_reload_non_start_removes_old_after_build():
     """非启动场景：先构建新实例，构建完成后再移除旧实例（无空窗）。"""
     controller = _controller()

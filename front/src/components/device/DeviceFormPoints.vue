@@ -136,8 +136,8 @@
             ><div class="el-upload__tip">
               {{
                 l(
-                  "可导入 DL/T 698 专用 .xlsx 点表；不选择文件则保留现有点表，新设备保持空点表。initial_value 列使用有类型的 Data JSON。",
-                  "Optionally import a DL/T 698 .xlsx table. Without a file, retain existing points or leave a new device empty. Use typed Data JSON in initial_value.",
+                  "可导入 DL/T 698 专用 .xlsx 点表。未选文件时保留原点表，新设备点表为空。initial_value 列填写有类型的 Data JSON。数值测点可填写“模拟方法”列，留空默认随机模拟。",
+                  "Import a DL/T 698 .xlsx table or leave the current points unchanged. Use typed Data JSON in initial_value. For numeric points, simulate_method defaults to Random when blank or omitted.",
                 )
               }}
             </div></template

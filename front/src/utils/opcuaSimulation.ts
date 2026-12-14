@@ -1,7 +1,16 @@
 import type { OpcUaVariable } from "@/api/opcuaApi";
 import { parseOpcUaScalar } from "./opcuaValue";
 
-export type SimulationKind = "fixed" | "random" | "sine" | "step";
+export type SimulationKind =
+  "fixed" | "random" | "sine" | "step" | "pulse" | "ramp";
+export const MAX_SIMULATION_RULES = 40000;
+
+export function simulationKinds(node?: OpcUaVariable): SimulationKind[] {
+  if (node?.data_type === "Boolean") return ["fixed", "random", "pulse"];
+  return node && isNumericVariable(node)
+    ? ["fixed", "random", "sine", "step", "pulse", "ramp"]
+    : ["fixed"];
+}
 export interface OpcUaSimulationRule {
   node_id: string;
   kind: SimulationKind;
@@ -85,11 +94,11 @@ export function serializeSimulationRule(
     throw new SimulationRuleError("simulationInvalidParameters");
   if (rule.minimum > rule.maximum)
     throw new SimulationRuleError("simulationInvalidRange");
+  if (!simulationKinds(node).includes(rule.kind))
+    throw new SimulationRuleError("simulationNumericOnly");
   if (rule.kind === "fixed") {
     rule.value = parseOpcUaScalar(valueText, node.data_type);
-  } else {
-    if (!isNumericVariable(node))
-      throw new SimulationRuleError("simulationNumericOnly");
+  } else if (isNumericVariable(node)) {
     const integer = !["Float", "Double"].includes(node.data_type);
     // The simulation engine rounds integer waveforms before writing them.
     for (const bound of [rule.minimum, rule.maximum]) {

@@ -1212,7 +1212,7 @@ class Device:
     def initSimulationPointList(self) -> None:
         """初始化模拟点列表"""
         for point in self.point_manager.get_all_points():
-            self.simulation_controller.add_point(point, SimulateMethod.Random, 1, is_running=True)
+            self.simulation_controller.add_point(point, SimulateMethod(point.simulate_method), 1, is_running=True)
 
     def setSpecialDataPointValues(self) -> None:
         """设置特殊数据点值（子类可重写）"""

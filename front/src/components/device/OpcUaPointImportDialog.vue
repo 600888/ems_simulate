@@ -30,10 +30,15 @@
           }}
         </p>
         <el-alert
-          v-if="preview.role === 'client'"
           type="info"
           :closable="false"
-          :title="t('opcua.clientPointsHint')"
+          :title="
+            t(
+              preview.role === 'client'
+                ? 'opcua.clientPointsHint'
+                : 'opcua.importRulesHint',
+            )
+          "
         />
         <el-table
           v-if="preview.errors.length || preview.conflicts.length"

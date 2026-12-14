@@ -12,6 +12,9 @@ from asyncua import ua
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 
+from src.enums.point_data import SimulateMethod
+from src.tools.point_simulation import METHOD_HEADERS, METHOD_LABELS, add_simulation_column, parse_simulate_method
+
 SHEETS: dict[str, tuple[int, tuple[str, ...]]] = {
     "遥测": (
         0,
@@ -125,9 +128,7 @@ def _initial_value(value: Any, data_type: str) -> bool | int | float:
     return _finite_number(value)
 
 
-def _parse_row(sheet: str, row_number: int, values: tuple[Any, ...], errors: list[ExcelError]) -> dict[str, Any]:
-    headers = SHEETS[sheet][1]
-    raw = dict(zip(headers, values, strict=False))
+def _parse_row(sheet: str, row_number: int, raw: dict, errors: list[ExcelError]) -> dict[str, Any]:
     result: dict[str, Any] = {"sheet": sheet, "excel_row": row_number, "point_type": SHEETS[sheet][0]}
 
     def check(field: str, fn, default=None):
@@ -138,6 +139,9 @@ def _parse_row(sheet: str, row_number: int, values: tuple[Any, ...], errors: lis
             return default
 
     result["point_code"] = check("测点编码", lambda v: _required_text(v, 128))
+    result["simulate_method"] = check(
+        "模拟方法", lambda v: parse_simulate_method(v, binary=result["point_type"] in (1, 2))
+    )
     result["point_name"] = check("测点名称", lambda v: _required_text(v, 255))
     result["attribute_code"] = check("属性编码", lambda v: _required_text(v, 255))
     result["node_id"] = check("NodeId", lambda v: _required_text(v, 512))
@@ -224,8 +228,11 @@ def parse_point_excel(content: bytes) -> ParsedPoints:
                 continue
             worksheet = workbook[sheet]
             iterator = worksheet.iter_rows(values_only=True)
-            actual_headers = tuple(next(iterator, ()))[: len(expected_headers)]
-            if actual_headers != expected_headers:
+            headers = tuple(
+                "模拟方法" if str(header).strip() in METHOD_HEADERS else header for header in next(iterator, ())
+            )
+            required = tuple(header for header in headers if header != "模拟方法")
+            if headers.count("模拟方法") > 1 or required[: len(expected_headers)] != expected_headers:
                 errors.append(ExcelError(sheet, 1, "表头", "表头与 OPC UA 点表模板不一致"))
                 continue
             for row_number, values in enumerate(iterator, start=2):
@@ -234,7 +241,7 @@ def parse_point_excel(content: bytes) -> ParsedPoints:
                     break
                 if all(value is None for value in values):
                     continue
-                rows.append(_parse_row(sheet, row_number, values, errors))
+                rows.append(_parse_row(sheet, row_number, dict(zip(headers, values, strict=False)), errors))
         for extra in set(workbook.sheetnames) - SHEETS.keys():
             errors.append(ExcelError(extra, 1, "Sheet", "存在非模板 Sheet"))
     finally:
@@ -296,13 +303,18 @@ def export_point_excel(points: list[dict[str, Any]]) -> bytes:
         for sheet, (point_type, headers) in SHEETS.items():
             worksheet = workbook.create_sheet(sheet)
             worksheet.append(headers)
+            add_simulation_column(worksheet)
             fields = (*common_fields, *extra_fields[point_type])
+            row_number = 1
             for point in points:
                 if point["point_type"] != point_type:
                     continue
-                worksheet.append([point.get(field) for field in fields])
-                for cell in worksheet[worksheet.max_row]:
-                    if isinstance(cell.value, str):
+                row_number += 1
+                method = SimulateMethod(point.get("simulate_method") or SimulateMethod.Random.value)
+                values = [point.get(field) for field in fields] + [METHOD_LABELS[method]]
+                for index, value in enumerate(values, start=1):
+                    cell = worksheet.cell(row_number, index, value)
+                    if isinstance(value, str):
                         # A point name or code is text even when it starts with '='.
                         cell.data_type = "s"
             for cell in worksheet[1]:

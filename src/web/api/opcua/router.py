@@ -359,7 +359,8 @@ async def save_feature(body: FeatureRequest, request: Request):
             validate_application_identity(config, credentials)
         if body.name == "simulation":
             nodes = await asyncio.to_thread(OpcUaNodeService.list_nodes, body.channel_id)
-            if any(rule["node_id"] not in {node["node_id"] for node in nodes} for rule in config["rules"]):
+            node_ids = {node["node_id"] for node in nodes}
+            if any(rule["node_id"] not in node_ids for rule in config["rules"]):
                 raise ValueError("模拟规则包含不存在的节点")
         await _apply_update(
             request,
