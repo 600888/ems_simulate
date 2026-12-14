@@ -197,7 +197,8 @@ async def create_channel(req: ChannelCreateRequest, request: Request):
             raise ValidationError("dlt698_config 仅用于 DL/T 698")
         from src.web.api.schemas.channel import ProtocolParamsRequest
 
-        params = ProtocolParamsRequest(values=req.dlt698_config.model_dump())
+        # An omitted role inherits the connection mode, not the model's client default.
+        params = ProtocolParamsRequest(values=req.dlt698_config.model_dump(exclude_unset=True))
     try:
         normalize_protocol_params(
             req.protocol_type,
@@ -401,7 +402,7 @@ async def update_channel(req: ChannelUpdateRequest, request: Request):
             raise ValidationError("dlt698_config 仅用于 DL/T 698")
         from src.web.api.schemas.channel import ProtocolParamsRequest
 
-        params = ProtocolParamsRequest(values=req.dlt698_config.model_dump())
+        params = ProtocolParamsRequest(values=req.dlt698_config.model_dump(exclude_unset=True))
     existing_params = None
     protocol_combination_changed = protocol_to_use != existing.get(
         "protocol_type", 1

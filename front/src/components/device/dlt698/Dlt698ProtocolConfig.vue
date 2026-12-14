@@ -1,15 +1,18 @@
 <template>
   <el-form label-width="180px" :disabled="disabled">
-    <el-form-item :label="l('协议角色', 'Protocol role')"
-      ><el-radio-group v-model="modelValue.role"
-        ><el-radio value="client">{{
-          l("客户端 / 主站", "Client / master")
-        }}</el-radio
-        ><el-radio value="server">{{
-          l("服务端 / 电表", "Server / meter")
-        }}</el-radio></el-radio-group
-      ></el-form-item
-    >
+    <el-form-item :label="l('协议角色', 'Protocol role')">
+      {{
+        modelValue.role === "server"
+          ? l(
+              "从站 / 电表（由连接模式决定）",
+              "Server / meter (from connection mode)",
+            )
+          : l(
+              "主站（由连接模式决定）",
+              "Client / master (from connection mode)",
+            )
+      }}
+    </el-form-item>
     <el-form-item :label="l('服务器地址 SA', 'Server address SA')">
       <el-input
         v-model="modelValue.server_address"
@@ -91,8 +94,8 @@
         <el-alert
           :title="
             l(
-              '帧上限不含起止字节；APDU 上限不含链路封装。TCP 方向和协议角色独立配置。',
-              'Frame limits exclude start/end bytes; APDU limits exclude link framing. TCP direction and protocol role are independent.',
+              '帧上限不含起止字节。APDU 上限不含链路封装。',
+              'Frame limits exclude start/end bytes. APDU limits exclude link framing.',
             )
           "
           type="info"

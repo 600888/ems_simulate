@@ -590,6 +590,7 @@ import {
   configError,
   dataText,
   defaultDlt698Config,
+  dlt698RoleForConnection,
   normalizeOad,
   validateData,
 } from "@/utils/dlt698";
@@ -680,7 +681,7 @@ const previewChannel = reactive<ChannelCreateRequest>({
   code: "DLT698-PREVIEW",
   name: "DL/T 698",
   protocol_type: 8,
-  conn_type: 1,
+  conn_type: props.role === "server" ? 2 : 1,
   ip: "127.0.0.1",
   port: 6980,
   com_port: "COM1",
@@ -689,6 +690,9 @@ const previewChannel = reactive<ChannelCreateRequest>({
   stop_bits: 1,
   parity: "E",
   rtu_addr: "1",
+});
+watch([() => previewChannel.conn_type, config], ([connType, draft]) => {
+  if (props.preview) draft.role = dlt698RoleForConnection(connType);
 });
 let epoch = 0,
   controller: AbortController | undefined,
@@ -903,6 +907,8 @@ function resetDraft() {
   if (!props.preview) return;
   localStorage.removeItem(`dlt698-preview-v1-${props.role}`);
   points.value = previewPoints();
+  previewMedia.value = "network";
+  previewChannel.conn_type = props.role === "server" ? 2 : 1;
   config.value = { ...defaultDlt698Config(), role: props.role };
   selected.value = [];
   recordResult.value = undefined;

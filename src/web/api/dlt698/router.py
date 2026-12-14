@@ -112,7 +112,9 @@ async def save_config(channel_id: int, body: Dlt698Config, request: Request):
         channel = await asyncio.to_thread(ChannelService.get_channel_by_id, channel_id)
         if not channel or channel.get("protocol_type") != 8:
             raise NotFoundError("DL/T 698 通道不存在")
-        normalize_protocol_params(8, channel["conn_type"], body.model_dump())
+        body = Dlt698Config.model_validate(
+            normalize_protocol_params(8, channel["conn_type"], body.model_dump(exclude_unset=True))
+        )
         points = await asyncio.to_thread(Dlt698Service.points, channel_id)
         for point in points:
             standard_definition(Point.model_validate(point), body)

@@ -119,8 +119,7 @@ export function selectFirstProtocolForConnectionType(
   connType: number,
 ): void {
   form.conn_type = connType;
-  // DL/T 698 protocol role is independent of transport direction. Preserve
-  // the selected protocol when its advertised runtime supports the new mode.
+  // Keep DL/T 698 selected across media changes when the new mode is supported.
   if (
     form.protocol_type === PROTOCOL_TYPE.DLT698 &&
     protocols.some(

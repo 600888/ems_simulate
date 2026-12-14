@@ -4,8 +4,17 @@ import type {
   Dlt698Point,
   Dlt698Result,
   Dlt698RecordQuery,
+  Dlt698Role,
 } from "@/types/dlt698";
 import { DLT698_DATA_TYPES } from "@/types/dlt698";
+import { CONN_TYPE } from "@/constants/protocol";
+
+export function dlt698RoleForConnection(connType: number): Dlt698Role {
+  return connType === CONN_TYPE.SERIAL_MASTER ||
+    connType === CONN_TYPE.TCP_CLIENT
+    ? "client"
+    : "server";
+}
 
 export function defaultDlt698Config(): Dlt698Config {
   return {

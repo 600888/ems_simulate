@@ -281,7 +281,11 @@ import PointImportProgressView from "./PointImportProgress.vue";
 import { importDevicePointFile } from "@/utils/devicePointImport";
 import DeviceProtocolParams from "./DeviceProtocolParams.vue";
 import Dlt698ProtocolConfig from "./dlt698/Dlt698ProtocolConfig.vue";
-import { configError, defaultDlt698Config } from "@/utils/dlt698";
+import {
+  configError,
+  defaultDlt698Config,
+  dlt698RoleForConnection,
+} from "@/utils/dlt698";
 import { useDlt698Text } from "@/composables/useDlt698Text";
 import DeviceSecurityConfig from "./DeviceSecurityConfig.vue";
 import OpcUaEndpointParams from "./OpcUaEndpointParams.vue";
@@ -604,6 +608,9 @@ watch(
         Object.assign(dlt698Config, defaultDlt698Config());
         form.dlt698_config = dlt698Config;
       }
+      if (protocolType === 8) {
+        dlt698Config.role = dlt698RoleForConnection(connType);
+      }
       Object.assign(opcuaConfig, defaultOpcUaDeviceConfig(), {
         certificate_configured: false,
         private_key_configured: false,
@@ -637,6 +644,7 @@ async function loadChannelData(id: number) {
       dlt698Config,
       defaultDlt698Config(),
       data.dlt698_config || {},
+      { role: dlt698RoleForConnection(data.conn_type) },
     );
     form.dlt698_config = dlt698Config;
     form.change_tracking_enabled = data.change_tracking_enabled ?? false;
