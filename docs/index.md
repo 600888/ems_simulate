@@ -27,8 +27,9 @@ features:
     title: 灵活配置
     details: 支持数据库配置和 CSV 文件导入，运行时热重载测点属性
   - icon: 📊
-    title: 现代化界面
-    details: Vue3 + TypeScript 构建的 Web 管理界面，操作直观便捷
+    title: 监控中台
+    details: 集中查看多台设备的实时值、采样状态和重点点位趋势，按异常状态筛选并追溯测点关联
+    link: /guide/device/monitoring-center
 ---
 
 <script setup>
@@ -44,21 +45,23 @@ import DocComments from './.vitepress/components/DocComments.vue'
 | **协议** | pymodbus 3.12, c104, dlt645, pyiec61850-ng, pydnp3-pure, asyncua 2.0.1, aiomqtt |
 | **数据库** | SQLite (默认) / MySQL |
 
+## 监控中台
+
+从侧边栏打开 **监控中台**，一次选取不同设备的测点。把重点模拟量放在顶部观察近 30 分钟的趋势，点击 **异常点位** 排查采样问题，打开 **点位详情** 核对上下游公式。
+
+[查看添加点位与排查异常的步骤](./guide/device/monitoring-center)
+
+![跨设备监控清单、重点点位趋势和实时采样状态](/img/monitoring-center.png)
+
 ## OPC UA
 
 支持服务端与客户端，提供地址空间建模、变量读写、数据模拟、原生实时订阅、历史查询、事件、MQTT/JSON 发布、证书与安全配置，以及会话与通信日志。
 
 [协议介绍](./guide/protocols/opcua/) · [操作指南](./guide/protocols/opcua/operation) · [报文与诊断查看](./guide/protocols/opcua/packet-view)
 
-> 📷 **截图待补：OPC UA 地址空间与变量定义** — 展示 NodeId、BrowseName、数据类型、初始值及可写权限。
-> 建议文件名：`opcua-address-space.png`
+![OPC UA 地址空间与变量定义](/img/opcua-address-space.png)
 
-<!-- ![OPC UA 地址空间与变量定义](/img/opcua-address-space.png) -->
-
-> 📷 **截图待补：OPC UA 客户端实时订阅** — 展示地址空间树、监控变量、发布与采样间隔，以及实时表格或趋势。
-> 建议文件名：`opcua-subscription.png`
-
-<!-- ![OPC UA 客户端实时订阅](/img/opcua-subscription.png) -->
+![OPC UA 客户端实时订阅](/img/opcua-subscription.png)
 
 ## 快速安装
 

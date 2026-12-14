@@ -42,7 +42,11 @@ GOOSE 仍从设备进入，使用该设备通过 ICD 导入或远程发现得到
 
 在同一台主机测试发布和订阅时，可参照 [GOOSE 跨平台收发与自发自收](./goose-cross-platform) 核对网卡、VLAN 和接收条件。
 
-> 🖼️ 截图占位（待补充）：GOOSE 抓包界面
+![GOOSE 发布与订阅配置](images/goose.png)
+
+进入 **GOOSE 抓包**，选择接收报文的网络接口，点击 **开始抓包**。可按 APPID 筛选，结合状态号和顺序号查看数据变位与重发。
+
+![GOOSE 抓包列表中的 APPID、GoCBRef、状态号、顺序号和数据集](images/goose-catch.png)
 
 ### 步骤 5：Reports 报告
 
@@ -58,7 +62,7 @@ GOOSE 仍从设备进入，使用该设备通过 ICD 导入或远程发现得到
 
 通过 MMS Files 浏览设备文件目录、上传与下载文件（文件服务目录可在协议参数中配置）。
 
-![](images/goose.png)
+![MMS 远程文件浏览与下载](images/files.png)
 
 ## 三、客户端模式（连接真实 IED）
 

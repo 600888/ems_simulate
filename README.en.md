@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-EMS Simulate models the behavior of key devices in an energy management system (EMS) for testing and development. It supports Modbus TCP/RTU, IEC 60870-5-101/104, DL/T 645-2007, IEC 61850, and DNP3, and simulates data exchange with devices such as PCS converters, BMS controllers, meters, and circuit breakers.
+EMS Simulate models the behavior of key devices in an energy management system (EMS) for testing and development. It supports Modbus TCP/RTU, IEC 60870-5-101/104, DL/T 645-2007, IEC 61850, DNP3, and OPC UA, and simulates data exchange with devices such as PCS converters, BMS controllers, meters, and circuit breakers.
 
 > 📖 **[Online documentation](https://600888.github.io/ems_simulate/)**
 
@@ -22,15 +22,17 @@ EMS Simulate is available from the Microsoft Store for Windows 10/11.
 
 | Feature | Description |
 |---------|-------------|
-| **Multi-protocol integration** | Modbus TCP/RTU, IEC 60870-5-101/104, DL/T 645-2007, IEC 61850, and DNP3, with device simulation and client-side acquisition |
+| **Multi-protocol integration** | Modbus TCP/RTU, IEC 60870-5-101/104, DL/T 645-2007, IEC 61850, DNP3, and OPC UA, with device simulation and client-side acquisition |
 | **Device management** | Device groups and subgroups, channels and outstations, start/stop controls, and connection monitoring; batch copying with name, IP, and port offsets |
 | **Point management** | YC/YX/YK/YT categories, point editing, Excel point-list import/export, protocol attributes, and runtime updates |
+| **[Monitoring Center](docs/guide/device/monitoring-center.md)** | Track readings and sample status across devices, filter abnormal points, and inspect 30-minute trends and point relationships |
 | **Data simulation** | Fixed values, random values, increments, decrements, sine waves, ramps, and pulses; per-point and batch configuration with live monitoring |
 | **Reading and control** | Single-point, batch, and automatic background reads, plus remote control and setpoint operations supported by each protocol |
 | **Point relationships** | Multiplication/addition coefficients, custom formulas, and cross-device point mapping |
 | **Change tracking** | Timestamps, previous and new values, and change sources, including manual edits, simulation, mapping, protocol writes, and client reads |
 | **Message analysis** | Sent and received messages, raw bytes, and decoded fields for troubleshooting communications |
 | **IEC 61850 tools** | Data models and DataSets, MMS, GOOSE, Reports, Files, Setting Groups, Logs, SCL file management, and visual modeling |
+| **OPC UA tools** | Address-space modeling, Excel points, simulation, native subscriptions, historical reads, events, MQTT/JSON publishing, certificates, security, and service-call logs |
 | **Interface and runtime** | Vue 3 web interface, Tauri desktop app, Chinese/English UI, zoom controls, storage directory settings, and application logs |
 
 ## Architecture
@@ -43,15 +45,13 @@ EMS Simulate is available from the Microsoft Store for Windows 10/11.
 |-------|------------|
 | **Frontend** | Vue 3, TypeScript, Vite, Element Plus |
 | **Backend** | Python 3.11+, FastAPI, SQLAlchemy |
-| **Protocols** | pymodbus 3.12, c104, dlt645, pyiec61850-ng, pydnp3-pure, and an IEC 101 FT1.2 implementation |
+| **Protocols** | pymodbus 3.12, c104, dlt645, pyiec61850-ng, pydnp3-pure, asyncua 2.0.1, aiomqtt, and an IEC 101 FT1.2 implementation |
 | **Database** | SQLite (default) / MySQL |
 | **Desktop shell** | Tauri v2 + Rust |
 
 ---
 
 ## Screenshots
-
-Available screenshots are shown below. Screenshots still to be added are marked with a camera icon and a suggested filename. To replace a placeholder, put the image in `resources/img/` and remove the HTML comment around its image markup, if present.
 
 ### General features
 
@@ -95,7 +95,12 @@ Copy one or more devices with configurable name prefixes/suffixes and IP and por
 
 #### Point-list import and export
 
-Configure points in bulk with an Excel template and export point lists. Sample spreadsheets are provided for [Modbus](data/point_csv/point_sample_modbus.xlsx), [IEC 104](data/point_csv/point_sample_iec104.xlsx), [DL/T 645](data/point_csv/point_sample_dlt645.xlsx), and [DNP3](data/point_csv/point_sample_dnp3.xlsx).
+Configure points in bulk with an Excel template and export point lists. Sample spreadsheets are provided for [Modbus](data/point_csv/point_sample_modbus.xlsx), [IEC 104](data/point_csv/point_sample_iec104.xlsx), [DL/T 645](data/point_csv/point_sample_dlt645.xlsx), [DNP3](data/point_csv/point_sample_dnp3.xlsx), and [OPC UA](data/point_csv/point_sample_opcua.xlsx).
+
+The shared Excel format, the [DL/T 698.45 meter sample](data/point_csv/point_sample_dlt698.xlsx), and the [OPC UA workbook](data/point_csv/point_sample_opcua.xlsx) accept a **simulate_method** column (also labeled 模拟方法). Blank cells and missing columns default to `Random`. OPC UA servers generate rules by NodeId. Overwriting updates only the imported points. Clients store the settings locally.
+
+- Analog points and supported DL/T 698 numeric points accept `Random`, `FixedValue`, `AutoIncrement`, `AutoDecrement`, `SineWave`, `Ramp`, `Pulse` and `None`.
+- Binary points accept `Random`, `FixedValue`, `Pulse` and `None`. Use `None` to leave the point unchanged during simulation.
 
 ![](resources/img/point-import-export.png)
 
@@ -110,6 +115,14 @@ Choose fixed, random, incrementing, decrementing, sine-wave, ramp, or pulse valu
 The client supports single-point, batch, and automatic background reads. Automatic reads continue when you switch pages; their status reappears when you return to the device page. Stopping a device ends its associated tasks.
 
 > ![](resources/img/point-auto-read.png)
+
+#### Monitoring Center
+
+Open **Monitoring Center** in the sidebar and select **Add points**. You can select points across devices in one pass. For example, compare the outputs of two power converters with the grid meter total and check the PCS running state alongside the latest sample times.
+
+![Monitoring Center showing eight points across four devices, power trends, and PCS status](resources/img/monitoring-center.png)
+
+Filter for abnormal points to investigate offline devices, stale samples, and quality issues. Pin analog points to see up to 30 minutes of trends. Open a point’s details to check upstream inputs, downstream outputs, and formulas, or to write a value when the device is running and the point is writable. See the [Monitoring Center guide](docs/guide/device/monitoring-center.md).
 
 #### Point mapping, formulas, and change tracking
 
@@ -348,6 +361,80 @@ Supports **Master (client)** and **Outstation (server)** roles for DNP3 acquisit
 
 ---
 
+#### OPC UA
+
+Supports **Server** and **Client** roles for address-space modeling, variable reads/writes, simulation, subscriptions, historical queries, events, and security configuration.
+
+| Property | Description |
+|----------|-------------|
+| Transport and endpoint | UA TCP, default port `4840`; example: `opc.tcp://127.0.0.1:4840/ems/` |
+| Address space and points | NodeId, namespace URI, data type, initial value, write access; Excel preview/import/export and model import/export |
+| Reads/writes and simulation | Browsing, variable access, quality and timestamps, fixed, random, pulse, sine, ramp and bidirectional step rules with external-write policies |
+| Real-time subscriptions | Native OPC UA Subscription, sampling intervals, queues, deadbands, monitoring modes, and reconnection |
+| History and events | Server-side SQLite history, client HistoryRead with pagination; event generation, subscriptions, filtering, and export |
+| MQTT/JSON publishing | Server variable/event datasets, metadata, and key frames; anonymous MQTT brokers, QoS 0, mqtt/mqtts |
+| Security and diagnostics | Application certificates, peer trust, message security, user roles, sessions, and actual service-call logs |
+
+##### Endpoints and address space
+
+Check the endpoint and running services. This server has loaded 27 variables.
+
+![OPC UA Endpoint and runtime status](resources/img/opcua-runtime.png)
+
+Check each variable’s NodeId, data type, initial value, and access level.
+
+![OPC UA Address space and variable definitions](resources/img/opcua-address-space.png)
+
+Select the DC bus voltage in the object tree to plot its waveform.
+
+![OPC UA Objects and live variable values](resources/img/opcua-values.png)
+
+##### Simulation and client reads/writes
+
+After importing the workbook, review and adjust the simulation rule for each variable.
+
+![OPC UA Simulation rules](resources/img/opcua-simulation.png)
+
+The client writes 125 to the active power setpoint and reads back the same value with a `Good` status.
+
+![OPC UA Client browsing and read/write](resources/img/opcua-client.png)
+
+##### Subscriptions, history, and events
+
+A client subscription shows live values, status codes, and source timestamps for six variables.
+
+![OPC UA Client real-time subscriptions](resources/img/opcua-subscription.png)
+
+Query stored raw values by node and time range.
+
+![OPC UA Historical queries](resources/img/opcua-history.png)
+
+Select an event source, severity threshold, and fields, then review the received events.
+
+![OPC UA Event subscriptions](resources/img/opcua-events.png)
+
+##### MQTT/JSON publishing
+
+Configure the MQTT broker, PublisherId, and WriterGroup in the publisher settings.
+
+![OPC UA MQTT/JSON publisher settings](resources/img/opcua-pubsub.png)
+
+##### Certificates, security, and diagnostics
+
+Review endpoints, application certificates, trusted peers, and user roles.
+
+![OPC UA Certificates and security](resources/img/opcua-security.png)
+
+Inspect active sessions and filter requests by service name or status code.
+
+![OPC UA Sessions and service calls](resources/img/opcua-diagnostics.png)
+
+> The built-in server provides raw historical reads; processed reads require remote ReadProcessed support. Client subscriptions use native OPC UA, while server publishing uses MQTT/JSON. UADP and MQTT DataSetReader are currently unsupported.
+
+See the [OPC UA overview](docs/guide/protocols/opcua/index.md), [operation guide](docs/guide/protocols/opcua/operation.md), and [message and diagnostics guide](docs/guide/protocols/opcua/packet-view.md).
+
+---
+
 ## Quick start
 
 ### Requirements
@@ -396,7 +483,7 @@ The script creates an MSI installer by default. See the [Windows build script](s
 ## Documentation
 
 - 📚 **[Project documentation](docs/index.md)**: full usage guide and API reference
-- **[Batch device copying](docs/guide/device/device-copy.md)**, **[point mapping](docs/guide/point/mapping.md)**, **[formulas](docs/guide/point/formula.md)**, and **[change tracking](docs/guide/point/change-tracking.md)**
+- **[Batch device copying](docs/guide/device/device-copy.md)**, **[Monitoring Center](docs/guide/device/monitoring-center.md)**, **[point mapping](docs/guide/point/mapping.md)**, **[formulas](docs/guide/point/formula.md)**, and **[change tracking](docs/guide/point/change-tracking.md)**
 - **[Simulation settings](docs/guide/simulation/point-config.md)** and **[data monitoring and automatic reads](docs/guide/simulation/data-monitor.md)**
 - 📦 **[Debian packaging and deployment guide](docs/guide/install/packaging_deb.md)**: build a deb package and deploy on Linux
 
@@ -425,6 +512,7 @@ The system supports four point types:
 | IEC 60870-5-101 | ✅ | ✅ | Serial |
 | DL/T 645-2007 | ✅ | ✅ | 8899 |
 | DNP3 | ✅ (Outstation) | ✅ (Master) | 20000 |
+| OPC UA | ✅ | ✅ | 4840 |
 | IEC 61850 MMS | ✅ | ✅ | 102 |
 | IEC 61850 GOOSE | ✅ (publish) | ✅ (subscribe) | — (Ethernet layer 2) |
 | IEC 61850 Reports | ✅ | ✅ | Reuses the MMS connection |
@@ -481,6 +569,7 @@ ems_simulate/
 │   │   │   ├── iec101_handler.py    # IEC 101
 │   │   │   ├── dlt645_handler.py    # DL/T 645
 │   │   │   ├── dnp3_handler.py      # DNP3 Master/Outstation
+│   │   │   ├── opcua_handler.py     # OPC UA Server/Client
 │   │   │   └── iec61850_handler.py  # IEC 61850
 │   │   ├── simulator/         # Simulation controls
 │   │   ├── factory/           # Device factory
@@ -495,6 +584,7 @@ ems_simulate/
 │   │   ├── iec60870/           # Shared IEC 101/104 ASDU layer
 │   │   ├── dlt645/            # DL/T 645 protocol library
 │   │   ├── dnp3/              # DNP3 master/outstation, events, controls, TLS
+│   │   ├── opcua/             # OPC UA / Subscription / History / Events / MQTT JSON
 │   │   └── iec61850/          # IEC 61850 MMS/GOOSE/Reports/Files/SV
 │   ├── modeling/               # IEC 61850 model projects, validation, versions
 │   └── web/                    # Web API

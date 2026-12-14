@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-一个用于模拟能源管理系统（EMS）中关键设备行为的软件系统，主要用于测试和开发场景。系统支持多种工业通信协议（Modbus TCP/RTU、IEC 60870-5-101/104、DL/T 645-2007、IEC 61850、DNP3），可模拟真实工业设备（如PCS储能变流器、BMS电池管理系统、电表、断路器等）的数据交互。
+一个用于模拟能源管理系统（EMS）中关键设备行为的软件系统，主要用于测试和开发场景。系统支持多种工业通信协议（Modbus TCP/RTU、IEC 60870-5-101/104、DL/T 645-2007、IEC 61850、DNP3、OPC UA），可模拟真实工业设备（如PCS储能变流器、BMS电池管理系统、电表、断路器等）的数据交互。
 
 > 📖 **[查看在线文档 / Online Documentation](https://600888.github.io/ems_simulate/)**
 
@@ -22,15 +22,17 @@ EMS Simulate 已上架微软应用商店，可直接在 Windows 10/11 上安装�
 
 | 功能 | 说明 |
 |------|------|
-| **多协议联调** | Modbus TCP/RTU、IEC 60870-5-101/104、DL/T 645-2007、IEC 61850、DNP3，支持设备模拟与客户端采集 |
+| **多协议联调** | Modbus TCP/RTU、IEC 60870-5-101/104、DL/T 645-2007、IEC 61850、DNP3、OPC UA，支持设备模拟与客户端采集 |
 | **设备管理** | 设备分组与子分组、通道与从站管理、启停、连接监视；支持批量复制及名称、IP、端口偏移配置 |
 | **测点管理** | YC/YX/YK/YT 分类管理、测点编辑、Excel 点表导入与导出、协议属性配置和运行时更新 |
+| **[监控中台](docs/guide/device/monitoring-center.md)** | 跨设备查看实时值和采样状态，筛选异常点位，查看重点模拟量近 30 分钟的趋势和测点关联 |
 | **数据模拟** | 固定值、随机、递增、递减、正弦波、斜坡、脉冲；支持单点配置、批量配置和模拟数据监视 |
 | **读取与控制** | 单点读取、批量读取、后台自动读取，以及各协议支持的遥控、遥调操作 |
 | **测点联动** | 乘法/加法系数、自定义公式、跨设备测点映射，构建设备间的数据关联 |
 | **变化追踪** | 查看测点变化时间、前后值和来源，区分手动修改、模拟、映射、协议写入和客户端读取 |
 | **报文分析** | 在各协议设备下查看收发报文、原始字节与字段解析，辅助定位通信问题 |
 | **IEC 61850 工具** | 数据模型与 DataSet、MMS、GOOSE、Reports、Files、定值组、日志，以及 SCL 文件管理和图形化建模 |
+| **OPC UA 工具** | 地址空间与变量建模、Excel 点表、数据模拟、原生实时订阅、历史查询、事件、MQTT/JSON 发布、证书与安全、会话与通信日志 |
 | **界面与运行环境** | Vue 3 Web 界面、Tauri 桌面客户端、中英文切换、界面缩放、存储目录配置及应用日志查看 |
 
 ## 技术架构
@@ -43,15 +45,13 @@ EMS Simulate 已上架微软应用商店，可直接在 Windows 10/11 上安装�
 |------|------|
 | **前端** | Vue 3, TypeScript, Vite, Element Plus |
 | **后端** | Python 3.11+, FastAPI, SQLAlchemy |
-| **协议** | pymodbus 3.12, c104, dlt645, pyiec61850-ng, pydnp3-pure，以及 IEC101 FT1.2 实现 |
+| **协议** | pymodbus 3.12, c104, dlt645, pyiec61850-ng, pydnp3-pure, asyncua 2.0.1, aiomqtt，以及 IEC101 FT1.2 实现 |
 | **数据库** | SQLite (默认) / MySQL |
 | **桌面壳** | Tauri v2 + Rust |
 
 ---
 
 ## 界面展示
-
-已有截图直接展示；待补截图以“截图待补”标记，并附建议文件名和图片语法。将截图放入 `resources/img/` 后，取消对应图片语法的 HTML 注释，即可替换占位说明。
 
 ### 通用功能
 
@@ -95,8 +95,12 @@ EMS Simulate 已上架微软应用商店，可直接在 Windows 10/11 上安装�
 
 #### 点表导入与导出
 
-通过 Excel 模板批量配置测点，支持导出点表。仓库提供 [Modbus](data/point_csv/point_sample_modbus.xlsx)、[IEC104](data/point_csv/point_sample_iec104.xlsx)、[DL/T 645](data/point_csv/point_sample_dlt645.xlsx) 和 [DNP3](data/point_csv/point_sample_dnp3.xlsx) 示例点表。
+通过 Excel 模板批量配置测点，支持导出点表。仓库提供 [Modbus](data/point_csv/point_sample_modbus.xlsx)、[IEC104](data/point_csv/point_sample_iec104.xlsx)、[DL/T 645](data/point_csv/point_sample_dlt645.xlsx)、[DNP3](data/point_csv/point_sample_dnp3.xlsx) 和 [OPC UA](data/point_csv/point_sample_opcua.xlsx) 示例点表。
 
+通用 Excel 点表、[DL/T 698.45 电表示例](data/point_csv/point_sample_dlt698.xlsx) 和 [OPC UA 点表](data/point_csv/point_sample_opcua.xlsx) 都支持按行填写 **模拟方法**（也可用列名 `simulate_method`）。留空或缺少该列时默认随机模拟。OPC UA 服务端会按 NodeId 自动生成规则，覆盖导入只更新表内测点。客户端仅在本地保存配置。
+
+- 遥测、遥调和 DL/T 698 可模拟的数值点支持随机模拟、定值模拟、自增模拟、自减模拟、正弦波模拟、斜坡模拟、脉冲模拟和不模拟。
+- 遥信、遥控支持随机模拟、定值模拟、脉冲模拟和不模拟。选择“不模拟”可让模拟器保持该测点的值不变。
 
 ![](resources/img/point-import-export.png)
 
@@ -111,6 +115,14 @@ EMS Simulate 已上架微软应用商店，可直接在 Windows 10/11 上安装�
 客户端支持单点、批量和后台自动读取。自动读取在切换页面后继续运行，回到设备页面可恢复查看任务状态；停止设备时结束对应任务。
 
 > ![](resources/img/point-auto-read.png)
+
+#### 监控中台
+
+从左侧 **监控中台 → 添加点位** 进入设备树，跨设备勾选测点。例如，把两台变流器的功率、并网计量表的总功率和 PCS 运行状态放在同一页，就能对照实时值和最后采样时间。
+
+![监控中台汇总 4 台设备的 8 个点位，展示功率趋势和 PCS 运行状态](resources/img/monitoring-center.png)
+
+点击 **异常点位** 筛选离线、超时或质量异常的点位。将模拟量 **设为重点** 可查看近 30 分钟的趋势。打开 **点位详情** 可核对上下游映射和公式，也可向运行中的可写点位写值。详见 [监控中台操作指南](docs/guide/device/monitoring-center.md)。
 
 #### 测点映射、公式与变化追踪
 
@@ -352,6 +364,80 @@ IEC104 的串行远动协议版本，与 IEC104 共用 ASDU、四遥点表、品
 
 ---
 
+#### OPC UA
+
+支持 **Server（服务端）** 与 **Client（客户端）**，提供地址空间建模、变量读写、数据模拟、实时订阅、历史查询、事件和安全配置。
+
+| 属性 | 说明 |
+|------|------|
+| 传输与端点 | UA TCP，默认端口 `4840`；完整 Endpoint URL 示例：`opc.tcp://127.0.0.1:4840/ems/` |
+| 地址空间与点表 | NodeId、命名空间 URI、数据类型、初始值、可写权限；Excel 点表预检与导入导出，模型导入导出 |
+| 读写与模拟 | 节点浏览、变量读写、质量码与时间戳，支持定值、随机、脉冲、正弦波、斜坡、双向步进及外部写入策略 |
+| 实时订阅 | 原生 OPC UA Subscription，采样间隔、队列、死区、监控模式和自动重连 |
+| 历史与事件 | 服务端 SQLite 历史存储、客户端 HistoryRead 查询与分页；事件生成、订阅、筛选与导出 |
+| MQTT/JSON 发布 | 服务端变量与事件数据集发布、元数据和完整帧配置；支持匿名 MQTT Broker、QoS 0、mqtt/mqtts |
+| 安全与诊断 | 应用证书、对端信任、消息安全模式、用户角色，以及真实会话和服务调用日志 |
+
+##### 端点配置与地址空间
+
+先检查端点和服务运行状态。下图的服务端已加载 27 个变量。
+
+![OPC UA 端点与运行状态](resources/img/opcua-runtime.png)
+
+在变量定义中核对 NodeId、数据类型、初始值和访问级别。
+
+![OPC UA 地址空间与变量定义](resources/img/opcua-address-space.png)
+
+在对象树中选择直流母线电压，打开数值波形查看变化。
+
+![OPC UA 对象与实时变量值](resources/img/opcua-values.png)
+
+##### 数据模拟与客户端读写
+
+导入点表后，可在模拟规则页查看和调整各变量的模拟方式。
+
+![OPC UA 模拟规则](resources/img/opcua-simulation.png)
+
+示例客户端向可写的有功功率设定点写入 125，随后读回相同的值和质量码 `Good`。
+
+![OPC UA 客户端浏览与读写](resources/img/opcua-client.png)
+
+##### 实时订阅、历史与事件
+
+客户端订阅六个变量，同时查看实时值、质量码和源时间戳。
+
+![OPC UA 客户端实时订阅](resources/img/opcua-subscription.png)
+
+按节点和时间范围查询已存储的原始值。
+
+![OPC UA 历史数据查询](resources/img/opcua-history.png)
+
+在事件页选择事件源、严重度和返回字段，核对收到的事件。
+
+![OPC UA 事件订阅](resources/img/opcua-events.png)
+
+##### MQTT/JSON 发布
+
+在发布器设置中填写 MQTT 连接地址、PublisherId 和 WriterGroup。
+
+![OPC UA MQTT/JSON 发布器设置](resources/img/opcua-pubsub.png)
+
+##### 证书、安全与通信诊断
+
+在证书与安全页查看端点、应用证书、信任列表和用户角色。
+
+![OPC UA 证书与安全](resources/img/opcua-security.png)
+
+查看活动会话和请求记录，按服务名或状态码筛选。
+
+![OPC UA 会话与通信日志](resources/img/opcua-diagnostics.png)
+
+> 内置服务端提供原始历史读取；聚合查询要求远端支持 ReadProcessed。客户端实时订阅使用原生 OPC UA，服务端发布使用 MQTT/JSON；当前不支持 UADP 或 MQTT DataSetReader。
+
+详细步骤见 [OPC UA 协议介绍](docs/guide/protocols/opcua/index.md)、[操作指南](docs/guide/protocols/opcua/operation.md) 与 [报文与诊断查看](docs/guide/protocols/opcua/packet-view.md)。
+
+---
+
 ## 快速开始
 
 ### 环境要求
@@ -400,7 +486,7 @@ npm install -g @tauri-apps/cli
 ## 文档资源
 
 -   📚 **[项目文档](docs/index.md)**: 完整的项目使用说明和 API 参考
--   **[设备批量复制](docs/guide/device/device-copy.md)**、**[测点映射](docs/guide/point/mapping.md)**、**[公式使用](docs/guide/point/formula.md)**、**[变化追踪](docs/guide/point/change-tracking.md)**
+-   **[设备批量复制](docs/guide/device/device-copy.md)**、**[监控中台](docs/guide/device/monitoring-center.md)**、**[测点映射](docs/guide/point/mapping.md)**、**[公式使用](docs/guide/point/formula.md)**、**[变化追踪](docs/guide/point/change-tracking.md)**
 -   **[模拟配置](docs/guide/simulation/point-config.md)**、**[数据监视与自动读取](docs/guide/simulation/data-monitor.md)**
 -   📦 **[Debian 打包与部署指南](docs/guide/install/packaging_deb.md)**: 详细介绍了如何在 Linux 环境下构建 deb 安装包
 
@@ -429,6 +515,7 @@ npm install -g @tauri-apps/cli
 | IEC 60870-5-101 | ✅ | ✅ | 串口 |
 | DL/T 645-2007 | ✅ | ✅ | 8899 |
 | DNP3 | ✅（Outstation） | ✅（Master） | 20000 |
+| OPC UA | ✅ | ✅ | 4840 |
 | IEC 61850 MMS | ✅ | ✅ | 102 |
 | IEC 61850 GOOSE | ✅（发布） | ✅（订阅） | —（以太网二层） |
 | IEC 61850 Reports | ✅ | ✅ | 复用 MMS 连接 |
@@ -485,6 +572,7 @@ ems_simulate/
 │   │   │   ├── iec101_handler.py    # IEC101
 │   │   │   ├── dlt645_handler.py    # DLT645
 │   │   │   ├── dnp3_handler.py      # DNP3 Master/Outstation
+│   │   │   ├── opcua_handler.py     # OPC UA Server/Client
 │   │   │   └── iec61850_handler.py  # IEC61850
 │   │   ├── simulator/         # 模拟控制
 │   │   ├── factory/           # 设备工厂
@@ -499,6 +587,7 @@ ems_simulate/
 │   │   ├── iec60870/           # IEC101/IEC104 公共 ASDU 层
 │   │   ├── dlt645/            # DLT645 协议库
 │   │   ├── dnp3/              # DNP3 主站/从站、事件、控制与 TLS
+│   │   ├── opcua/             # OPC UA / Subscription / History / Events / MQTT JSON
 │   │   └── iec61850/          # IEC61850 MMS/GOOSE/Reports/Files/SV
 │   ├── modeling/               # IEC61850 模型工程、校验与版本管理
 │   └── web/                    # Web API

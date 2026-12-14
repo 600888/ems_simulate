@@ -9,10 +9,11 @@ OPC UA 的通信排查使用 **会话与通信日志** 页，记录实际服务�
 3. 进入 **会话与通信日志**，点击 **查询** 刷新记录。
 4. 按服务名称过滤记录，或导出 CSV。
 
-> 📷 **截图待补：OPC UA 会话与通信日志** — 展示真实会话和 Browse / Read / Write 等服务调用、状态码及耗时。
-> 建议文件名：`opcua-diagnostics.png`
+![OPC UA 会话与通信日志](/img/opcua-diagnostics.png)
 
-<!-- ![OPC UA 会话与通信日志](/img/opcua-diagnostics.png) -->
+在客户端查看同一轮操作，可以按时间核对请求。下图按时间倒序显示，先浏览 `i=85`，再对有功功率设定点执行读取、写入和回读。写入和回读的状态码均为 `Good`。回到 **远端节点浏览** 可核对回读值是否符合预期。
+
+![客户端的 Browse、Read、Write 和 HistoryRead 服务调用记录](/img/opcua-service-calls.png)
 
 ## 会话与服务调用
 
