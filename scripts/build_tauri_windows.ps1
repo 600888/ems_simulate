@@ -270,9 +270,14 @@ if ((Test-Path $tauriExe) -and (IsUpToDate $tauriExe @($tauriSrc, $tauriFrontend
     WriteStep "Building Tauri desktop app..."
     Set-Location $TAURI_DIR
 
-    Write-Host "Ensuring Tauri CLI..."
-    cargo install tauri-cli --version "^2"
-    if ($LASTEXITCODE -ne 0) { WriteErr "Tauri CLI install failed" }
+    $tauriCliVersion = cargo tauri --version 2>$null
+    if ($LASTEXITCODE -eq 0 -and $tauriCliVersion -match '^tauri-cli\s+2\.') {
+        WriteOk "Using $tauriCliVersion"
+    } else {
+        WriteStep "Installing Tauri CLI 2.x..."
+        cargo install tauri-cli --version "^2" --locked
+        if ($LASTEXITCODE -ne 0) { WriteErr "Tauri CLI install failed" }
+    }
 
     # Sidecar binary must be in place at binaries/ before build
     if (-not (Test-Path $BE_SIDECAR_EXE)) {
