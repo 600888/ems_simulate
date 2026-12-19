@@ -11,6 +11,7 @@ import type {
 import {
   applyReadResults,
   configError,
+  dataText,
   defaultDlt698Config,
   engineeringText,
   makeOad,
@@ -173,6 +174,33 @@ describe("DL/T 698 OAD and exact Data", () => {
     expect(() => parseData("BitString", "102")).toThrow(/binary/);
     expect(() => validateData({ type: "Null", value: "null" })).toThrow(
       /null required/,
+    );
+  });
+
+  it.each(["DateTime", "DateTimeS"] as const)(
+    "displays %s in Beijing without changing the stored UTC value",
+    (type) => {
+      const data = parseData(type, "2026-01-01T00:00:00");
+      expect(dataText(data)).toBe("2026-01-01 08:00:00");
+      expect(engineeringText(data, 0)).toBe("2026-01-01 08:00:00");
+      expect(data.value).toBe("2026-01-01T00:00:00");
+      expect(dataText({ type, value: "2026-12-31T16:00:00Z" })).toBe(
+        "2027-01-01 00:00:00",
+      );
+      expect(dataText({ type, value: "2026-01-01T08:00:00+08:00" })).toBe(
+        "2026-01-01 08:00:00",
+      );
+      expect(dataText({ type, value: "65535-255-255T255:255:255" })).toBe(
+        "65535-255-255T255:255:255",
+      );
+    },
+  );
+
+  it("leaves partial dates, times and plain text alone", () => {
+    expect(dataText(parseData("Date", "2026-01-01"))).toBe("2026-01-01");
+    expect(dataText(parseData("Time", "00:00:00"))).toBe("00:00:00");
+    expect(dataText(parseData("VisibleString", "2026-01-01T00:00:00"))).toBe(
+      "2026-01-01T00:00:00",
     );
   });
 

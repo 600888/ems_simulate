@@ -7,6 +7,7 @@ from io import BytesIO
 import json
 from typing import Annotated
 
+from dlt698 import standard
 from dlt698.errors import Dlt698Error
 from fastapi import APIRouter, Form, HTTPException, Request, UploadFile
 from fastapi.routing import APIRoute
@@ -17,6 +18,7 @@ from src.data.service.dlt698_service import Dlt698Service
 from src.device.protocol.dlt698_handler import Dlt698Handler
 from src.device.protocol.runtime_config import normalize_protocol_params
 from src.proto.dlt698.catalog import catalog, standard_definition
+from src.proto.dlt698.codec import oad
 from src.proto.dlt698.schema import (
     AutoReadRequest,
     Dlt698Config,
@@ -127,11 +129,18 @@ async def save_config(channel_id: int, body: Dlt698Config, request: Request):
         return BaseResponse(data=body.model_dump())
 
 
+def point_view(point):
+    if not point.get("standard"):
+        return point
+    spec = standard.find_attribute(oad(point["oad"]))
+    return {**point, "standard_writable": bool(spec and spec.writable)}
+
+
 @router.get("/points")
 async def points(channel_id: int, request: Request):
     runtime = (await get_handler(channel_id, request)).get_runtime()
     definitions = await asyncio.to_thread(Dlt698Service.points, channel_id)
-    return BaseResponse(data=[{**point, **runtime.snapshots.get(point["code"], {})} for point in definitions])
+    return BaseResponse(data=[{**point_view(p), **runtime.snapshots.get(p["code"], {})} for p in definitions])
 
 
 async def persist_points(channel_id, body, request, original=None):
@@ -143,6 +152,8 @@ async def persist_points(channel_id, body, request, original=None):
         if (
             previous
             and len(data) == 1
+            and previous.get("writable", False) == data[0].get("writable", False)
+            and previous.get("action_omd") == data[0].get("action_omd")
             and all(previous[key] == data[0][key] for key in ("code", "oad", "data_type", "initial_value", "scaler"))
         ):
             # Metadata-only edits retain publication, history, mappings and simulation state.
@@ -215,7 +226,7 @@ async def import_points(
 
 @router.post("/points")
 async def add_point(channel_id: int, body: Point, request: Request):
-    return BaseResponse(data=(await persist_points(channel_id, [body], request))[0])
+    return BaseResponse(data=point_view((await persist_points(channel_id, [body], request))[0]))
 
 
 @router.post("/points/standard")
@@ -235,7 +246,7 @@ async def import_standard_points(channel_id: int, request: Request, background: 
 
 @router.put("/points/{code}")
 async def edit_point(channel_id: int, code: str, body: Point, request: Request):
-    return BaseResponse(data=(await persist_points(channel_id, [body], request, code))[0])
+    return BaseResponse(data=point_view((await persist_points(channel_id, [body], request, code))[0]))
 
 
 @router.delete("/points/{code}")
@@ -290,7 +301,7 @@ async def query_records(channel_id: int, body: RecordQuery, request: Request):
 @router.post("/records/rows")
 async def append_record(channel_id: int, request: Request):
     await get_handler(channel_id, request)
-    raise ConflictError("dlt698 1.0 托管服务端不提供记录 provider 注入；客户端记录查询已接入")
+    raise ConflictError("当前托管服务端不提供记录 provider 注入；客户端记录查询已接入")
 
 
 @router.get("/reports")

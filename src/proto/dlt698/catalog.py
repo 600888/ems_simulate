@@ -51,6 +51,11 @@ def standard_definition(point: Point, config: Dlt698Config) -> Point:
         definition = n.find_attribute(attribute)
     except (ValueError, IndexError, RuntimeError, Dlt698Error):
         definition = None
+    if config.role == "server" and "writable" not in point.model_fields_set:
+        writable = point.category == "parameter" and not attribute.index and (definition is None or definition.writable)
+        point = point.model_copy(update={"writable": writable})
+    if point.action_omd and (config.role != "server" or not point.writable):
+        raise ValueError("只有服务端可写测点可以绑定 ACTION 方法")
     if definition is None:
         if point.standard:
             raise ValueError("OAD 不在标准目录中") from None
@@ -108,7 +113,7 @@ def catalog(config: Dlt698Config, limit=5000) -> list[dict]:
                     else "demand"
                     if oi < 0x2000
                     else "harmonic"
-                    if "谐波" in obj.name
+                    if oi < 0x3000 and "谐波" in obj.name
                     else "variable"
                     if oi < 0x3000
                     else "parameter"
@@ -124,7 +129,9 @@ def catalog(config: Dlt698Config, limit=5000) -> list[dict]:
                         "unit": n.unit_symbol(scaling.unit) if scaling else "",
                         "scaler": scaling.scaler if scaling else 0,
                         "standard": True,
-                        "writable": bool(definition.writable and config.role == "client"),
+                        "writable": bool(
+                            definition.writable and (config.role == "client" or (category == "parameter" and not index))
+                        ),
                         "initial_value": value,
                     }
                 )

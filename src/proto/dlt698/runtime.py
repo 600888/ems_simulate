@@ -1,7 +1,7 @@
 """Application adapter over dlt698's managed asyncio API; no protocol engine here."""
 
 import asyncio
-from collections import deque
+from collections import defaultdict, deque
 from copy import deepcopy
 from datetime import UTC, datetime
 from threading import RLock
@@ -29,7 +29,7 @@ from src.device.auto_read import AutoReadConfig, AutoReadTaskManager, CycleResul
 from src.enums.points.change_tracker import ChangeSource, track_change
 from src.proto.dlt698.catalog import default_data, layout
 from src.proto.dlt698.codec import address_text, from_native, oad, omd, to_native
-from src.proto.dlt698.schema import TYPE_NAMES, Data, Dlt698Config, Operation, RecordQuery
+from src.proto.dlt698.schema import Data, Dlt698Config, Operation, RecordQuery
 
 
 def now():
@@ -72,6 +72,14 @@ class Dlt698Runtime:
     def __init__(self, config: Dlt698Config, network: dict, points=(), capture=None):
         self.config, self.network, self.capture = config, network, capture
         self.definitions = {point["code"]: deepcopy(point) for point in points}
+        self.attributes = defaultdict(list)
+        self.actions = {}
+        for point in self.definitions.values():
+            self.attributes[point["oad"][:6]].append(point)
+            if config.role == "server" and (method := point.get("action_omd")):
+                if method in self.actions:
+                    raise ValueError(f"ACTION 方法重复绑定: {method}")
+                self.actions[method] = point
         self.snapshots, self.sessions = {}, {}
         self.reports = deque(maxlen=500)
         self.client: AsyncClient | None = None
@@ -88,7 +96,7 @@ class Dlt698Runtime:
         if self.config.role != "server":
             raise ValueError("只有服务端可以发布本地值")
         with self.value_lock:
-            matches = [point for point in self.definitions.values() if point["oad"] == address]
+            matches = [point for point in self.attributes.get(address[:6], ()) if point["oad"] == address]
             if not matches:
                 raise ValueError("本地发布 OAD 未配置")
             data = Data.model_validate(data)
@@ -98,23 +106,45 @@ class Dlt698Runtime:
                 self.device = self._make_device()
             attr, value = oad(address), to_native(data)
             (self.device.set_element if attr.index else self.device.set)(attr, value)
-            result = self.result(index, address, value)
-            # Updating a whole array also updates its independently configured elements.
-            for point in self.definitions.values():
-                if point["oad"][:6] == address[:6]:
-                    current = self.device.get(oad(point["oad"]))
-                    if isinstance(current, int):
-                        continue
-                    typed = from_native(current)
-                    point["initial_value"] = typed
-                    self.snapshots[point["code"]] = {
-                        "last_good": typed,
-                        "last_good_at": now(),
-                        "result": self.result(index, point["oad"], current),
-                    }
-                    if point["code"] in self.point_states:
-                        self.point_states[point["code"]].accept(typed)
-            return result
+            self._sync_attribute(address, index)
+            return self.result(index, address, value)
+
+    def _sync_attribute(self, address, index=0):
+        """Read the committed device value for every alias and configured element."""
+        for point in self.attributes.get(address[:6], ()):
+            code, text = point["code"], point["oad"]
+            current = self.device.get(oad(text))
+            result = self.result(index, text, current)
+            snapshot = self.snapshots.setdefault(code, {})
+            snapshot["result"] = result
+            if isinstance(current, int):
+                continue
+            typed = result["data"]
+            point["initial_value"] = typed
+            snapshot.update(last_good=typed, last_good_at=result["updated_at"])
+            if code in self.point_states:
+                self.point_states[code].accept(typed)
+
+    def _on_write(self, attr, _value):
+        # SET has already committed. Replaying its notification could undo a newer write.
+        text = address_text(attr)
+        with self.value_lock, track_change(ChangeSource.PROTOCOL, f"DL/T 698 SET {text}"):
+            self._sync_attribute(text)
+
+    def _on_action(self, method, parameter):
+        text = address_text(method)
+        point = self.actions.get(text)
+        if not point:
+            return 4
+        if not point["writable"]:
+            return 3
+        with self.value_lock, track_change(ChangeSource.PROTOCOL, f"DL/T 698 ACTION {text}"):
+            try:
+                self.device.set(oad(point["oad"]), parameter)
+            except Dlt698Error as error:
+                return 255 if error.code == ErrorCode.resource_limit else 7
+            self._sync_attribute(point["oad"])
+            return parameter
 
     @property
     def running(self):
@@ -162,26 +192,15 @@ class Dlt698Runtime:
         )
 
     def _make_device(self):
-        from dlt698.service import AttributeSchema, ObjectSchema
-
         device = Device(DeviceOptions(layout=layout(self.config)))
-        custom = {}
-        for point in self.definitions.values():
-            attr = oad(point["oad"])
-            if point["writable"]:
-                raise ValueError("dlt698 1.0 托管服务端只发布只读属性，远端可写属性需专家服务接口")
-            if not standard.find_object(attr.oi):
-                kind = model.DataType.array if attr.index else getattr(model.DataType, TYPE_NAMES[point["data_type"]])
-                custom.setdefault(attr.oi, {})[attr.attribute] = AttributeSchema(
-                    number=attr.attribute, type=kind, readable=True
-                )
-        for oi, attributes in custom.items():
-            device.define(ObjectSchema(oi=oi, attributes=list(attributes.values())))
+        permissions = {}
         # Publish complete attributes before independently configured array elements.
         points = sorted(self.definitions.values(), key=lambda point: int(point["oad"][6:], 16))
         for point in points:
             attr, value = oad(point["oad"]), to_native(point["initial_value"])
             if attr.index:
+                if point["writable"]:
+                    raise ValueError("元素继承完整属性的 SET 权限，请在索引 00 上配置可写")
                 whole = model.Oad(oi=attr.oi, attribute=attr.attribute)
                 if isinstance(device.get(whole), int):
                     definition = standard.find_attribute(attr)
@@ -198,8 +217,15 @@ class Dlt698Runtime:
                             break
                     device.set(whole, default_data(definition.type, count, definition.element_type))
                 device.set_element(attr, value)
-            else:
+            elif point["oad"] in permissions:
+                if permissions[point["oad"]] != point["writable"]:
+                    raise ValueError(f"同一 OAD 的 SET 权限必须一致: {point['oad']}")
                 device.set(attr, value)
+            else:
+                permissions[point["oad"]] = point["writable"]
+                device.define_attribute(attr, value, writable=point["writable"])
+            if method := point.get("action_omd"):
+                device.define_method(omd(method), parameter_type=value.type, return_type=value.type)
         return device
 
     async def start(self):
@@ -241,6 +267,8 @@ class Dlt698Runtime:
                     self.device,
                     ServerOptions(protocol=self.options(), heartbeat_seconds=self.config.heartbeat_interval_s),
                     on_event=self._event,
+                    on_write=self._on_write,
+                    on_action=self._on_action if self.actions else None,
                 )
                 if conn == 3:
                     await self.server.start_serial_configured(

@@ -11,6 +11,7 @@ import type { Dlt698Result } from "@/types/dlt698";
 jest.mock("vue-i18n", () => ({
   useI18n: () => ({ locale: { value: "en-US" } }),
 }));
+jest.mock("element-plus", () => ({ ElDialog: {} }));
 jest.mock("@/api/http", () => ({
   getApiErrorMessage: (error: Error) => error.message,
 }));
@@ -36,24 +37,32 @@ const renderer = createRenderer<any, any>({
   parentNode: () => null,
   nextSibling: () => null,
 });
-const filename = resolve(
-  __dirname,
-  "../../components/device/dlt698/Dlt698Panel.vue",
-);
-const { descriptor } = parse(readFileSync(filename, "utf8"), { filename });
-const script = compileScript(descriptor, { id: "Dlt698Panel" });
-const { outputText } = transpileModule(script.content, {
-  compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ES2020 },
-});
-const componentModule = { exports: {} as any };
-new Function("require", "module", "exports", outputText)(
-  (id: string) =>
-    id.endsWith(".vue")
-      ? {}
-      : require(id.startsWith(".") ? resolve(dirname(filename), id) : id),
-  componentModule,
-  componentModule.exports,
-);
+function loadComponent(name: string) {
+  const filename = resolve(
+    __dirname,
+    `../../components/device/dlt698/${name}.vue`,
+  );
+  const { descriptor } = parse(readFileSync(filename, "utf8"), { filename });
+  const script = compileScript(descriptor, { id: name });
+  const { outputText } = transpileModule(script.content, {
+    compilerOptions: {
+      module: ModuleKind.CommonJS,
+      target: ScriptTarget.ES2020,
+    },
+  });
+  const componentModule = { exports: {} as any };
+  new Function("require", "module", "exports", outputText)(
+    (id: string) =>
+      id.endsWith(".vue")
+        ? {}
+        : require(id.startsWith(".") ? resolve(dirname(filename), id) : id),
+    componentModule,
+    componentModule.exports,
+  );
+  return componentModule.exports.default;
+}
+const panel = loadComponent("Dlt698Panel");
+const dialog = loadComponent("Dlt698PointDialog");
 const cleanup: (() => void)[] = [];
 function mount() {
   const props = reactive({
@@ -62,19 +71,19 @@ function mount() {
     role: "client",
     running: true,
   });
+  return { state: mountComponent(panel, props), props };
+}
+function mountComponent(component: any, props: object, emit = jest.fn()) {
   let state: any;
   const app = renderer.createApp({
     setup() {
-      state = componentModule.exports.default.setup(props, {
-        expose() {},
-        emit() {},
-      });
+      state = component.setup(props, { expose() {}, emit });
       return () => null;
     },
   });
   app.mount({});
   cleanup.push(() => app.unmount());
-  return { state, props };
+  return state;
 }
 async function flush() {
   for (let i = 0; i < 8; i++) await Promise.resolve();
@@ -108,6 +117,118 @@ beforeEach(() => {
   jest.mocked(dlt698Api.points).mockResolvedValue([point] as any);
 });
 afterEach(() => cleanup.splice(0).forEach((dispose) => dispose()));
+
+test("date-time editor keeps raw fields on load and sends edited Beijing time as UTC", async () => {
+  const emit = jest.fn();
+  const modelValue = {
+    type: "DateTimeS",
+    value: "2026-01-01T00:00:00",
+    raw_fields: [7, 234, 1, 1, 0, 0, 0],
+  };
+  const state = mountComponent(
+    loadComponent("Dlt698DataEditor"),
+    { modelValue },
+    emit,
+  );
+  expect(state.text.value).toBe("2026-01-01 08:00:00");
+  expect(state.parsed.value).toEqual(modelValue);
+  expect(emit).not.toHaveBeenCalledWith("update:modelValue", expect.anything());
+
+  state.text.value = "2026-02-29 01:00:00";
+  await nextTick();
+  expect(state.parsed.value).toBeNull();
+  state.text.value = "2026-01-01 01:15:30";
+  await nextTick();
+  expect(emit).toHaveBeenCalledWith("update:modelValue", {
+    type: "DateTimeS",
+    value: "2025-12-31T17:15:30",
+  });
+});
+
+test("server access filters match the displayed tags before pagination", async () => {
+  const props = reactive({
+    role: "server",
+    deviceName: "meter",
+    points: [
+      ...Array.from({ length: 11 }, (_, i) => ({
+        ...point,
+        code: `read${i}`,
+        writable: false,
+      })),
+      { ...point, code: "write", writable: true },
+      { ...point, code: "child", oad: "20000201", writable: true },
+    ],
+  });
+  const state = mountComponent(loadComponent("Dlt698PointTable"), props);
+  const codes = () => state.pageRows.value.map((p: typeof point) => p.code);
+  state.page.value = 2;
+  state.handleFilterChange({ access: ["writable"] });
+  expect(state.page.value).toBe(1);
+  expect(codes()).toEqual(["write"]);
+  state.handleFilterChange({ access: ["writable", "inherited"] });
+  expect(codes()).toEqual(["write", "child"]);
+  state.handleFilterChange({ access: ["readOnly"] });
+  expect(state.filteredPoints.value).toHaveLength(11);
+  state.page.value = 2;
+  expect(codes()).toEqual(["read10"]);
+  state.handleFilterChange({ access: [] });
+  expect(state.filteredPoints.value).toHaveLength(13);
+  state.handleFilterChange({ access: ["inherited"] });
+  props.role = "client";
+  await nextTick();
+  expect(state.filteredPoints.value).toHaveLength(13);
+});
+
+test("server parameters default to writable and only bind explicit valid methods", () => {
+  const emit = jest.fn();
+  const state = dialog.setup(
+    { role: "server", modelValue: true },
+    { expose() {}, emit },
+  );
+  const draft = state.draft.value;
+  expect(draft.writable).toBe(true);
+  draft.category = "variable";
+  state.applyDefaultPermission();
+  expect(draft.writable).toBe(false);
+  draft.category = "parameter";
+  state.applyDefaultPermission();
+  expect(draft.writable).toBe(true);
+  draft.code = draft.name = "target";
+  draft.action_omd = "FFFF0101";
+  state.save();
+  expect(emit).not.toHaveBeenCalled();
+  draft.action_omd = "ffff0100";
+  state.save();
+  expect(emit).toHaveBeenCalledWith(
+    "save",
+    expect.objectContaining({ action_omd: "FFFF0100" }),
+  );
+  draft.writable = false;
+  state.save();
+  expect(emit.mock.calls[1][1].action_omd).toBeUndefined();
+});
+
+test("standard SET permission is editable only where the catalog allows it", () => {
+  const state = dialog.setup(
+    {
+      role: "server",
+      modelValue: true,
+      point: {
+        ...point,
+        standard: true,
+        standard_writable: false,
+        writable: false,
+      },
+    },
+    { expose() {}, emit() {} },
+  );
+  expect(state.permissionLocked.value).toBe(true);
+  state.draft.value.standard_writable = true;
+  expect(state.permissionLocked.value).toBe(false);
+  expect(state.draft.value.writable).toBe(false);
+  state.index.value = 1;
+  expect(state.permissionLocked.value).toBe(true);
+});
 
 test.each(["point", "batch", "operation"] as const)(
   "%s read owns its loading state even when there is just one target",

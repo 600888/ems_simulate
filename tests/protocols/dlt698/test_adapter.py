@@ -12,8 +12,10 @@ import pytest
 
 from src.device.core.message.message_capture import MessageCapture
 from src.device.protocol.runtime_config import normalize_protocol_params
+from src.enums.points.change_tracker import ChangeSource
 from src.proto.dlt698.catalog import catalog, standard_definition
 from src.proto.dlt698.codec import from_native, oad, to_native
+from src.proto.dlt698.point_state import Dlt698PointState
 from src.proto.dlt698.runtime import Dlt698Runtime, record_query, record_result
 from src.proto.dlt698.schema import Data, Dlt698Config, Operation, Point, RecordQuery
 
@@ -130,6 +132,98 @@ def test_standard_catalog_and_permissions_are_delegated_to_library():
     with pytest.raises(ValueError):
         normalize_protocol_params(8, 1, {"role": "server"})
     assert normalize_protocol_params(8, 2, None)["role"] == "server"
+
+
+def test_server_parameter_defaults_respect_catalog_and_explicit_permissions():
+    config = Dlt698Config(role="server")
+    rows = {row["oad"]: row for row in catalog(config)}
+    assert rows["40000300"]["writable"]
+    assert rows["400E0200"]["category"] == "parameter" and rows["400E0200"]["writable"]
+    assert not rows["40000100"]["writable"]
+    assert not rows["200F0200"]["writable"]
+    custom = point("custom", "FFFF0200", standard=False)
+    assert not standard_definition(Point(**custom), config).writable
+    del custom["writable"]
+    assert standard_definition(Point(**custom), config).writable
+    assert not standard_definition(Point(**{**custom, "category": "variable"}), config).writable
+    assert not standard_definition(Point(**custom), Dlt698Config()).writable
+    with pytest.raises(ValueError, match="可写"):
+        standard_definition(Point(**custom, writable=False, action_omd="FFFF0100"), config)
+    for invalid in ("FFFF0000", "FFFF0101", "FFFFGG00"):
+        with pytest.raises(ValueError):
+            Point(**custom, action_omd=invalid)
+
+
+def test_server_rejects_ambiguous_oad_permissions_and_action_bindings():
+    config = Dlt698Config(role="server")
+    target = {**point("target", "FFFF0200", standard=False), "writable": True, "action_omd": "FFFF0100"}
+    with pytest.raises(ValueError, match="权限必须一致"):
+        Dlt698Runtime(config, {}, [target, point("alias", "FFFF0200", standard=False)])._make_device()
+    with pytest.raises(ValueError, match="重复绑定"):
+        Dlt698Runtime(config, {}, [target, {**target, "code": "second", "oad": "FFFF0300"}])
+
+
+@pytest.mark.parametrize("association", ["public", "preestablished"])
+@pytest.mark.asyncio
+async def test_managed_async_set_then_get_and_action_sync_live_state(association):
+    config = Dlt698Config(role="server", association=association)
+    points = [
+        {**point("target", "FFFF0200", standard=False), "writable": True, "action_omd": "FFFF0100"},
+        point("readonly", "FFFF0300", standard=False),
+        next(row for row in catalog(config) if row["oad"] == "40000300"),
+        {**point("array", "FFFE0200", "Array", [{"type": "UInt16", "value": "1"}], False), "writable": True},
+        point("element", "FFFE0201", "UInt16", "1", False),
+    ]
+    server = Dlt698Runtime(config, {"conn_type": 2, "ip": "127.0.0.1", "port": 0}, points)
+    client = Dlt698Runtime(Dlt698Config(association=association), {"conn_type": 1, "ip": "127.0.0.1"})
+    target = Dlt698PointState(server.definitions["target"], server.publish)
+    target.enable_change_tracking()
+    server.point_states["target"] = target
+
+    async def operate(service, address, value, kind="UInt16"):
+        item = {"omd" if service == "action" else "oad": address, "data": {"type": kind, "value": value}}
+        if service == "then_get":
+            item["get_oad"] = address
+        return (await client.operate(Operation(service=service, items=[item])))[0]
+
+    async def wait_value(code, value):
+        async with asyncio.timeout(2):
+            while server.snapshots.get(code, {}).get("last_good", {}).get("value") != value:
+                await asyncio.sleep(0.001)
+
+    try:
+        await server.start()
+        client.network["port"] = server.actual_port
+        await client.start()
+        assert (await operate("set", "FFFF0300", "22"))["dar"] == 3
+        assert (await operate("set", "FFFF0200", "22", "UInt8"))["dar"] == 7
+        assert (await client.read(["FFFF0200"]))[0]["data"]["value"] == "5000"
+        assert not target.change_history
+        assert (await operate("set", "FFFF0200", "42"))["dar"] == 0
+        await wait_value("target", "42")
+        assert target.real_value == 42
+        assert target.change_history[-1].source == ChangeSource.PROTOCOL
+        assert (await client.read(["FFFF0200"]))[0]["data"]["value"] == "42"
+        children = (await operate("then_get", "40000300", "1", "Enum"))["children"]
+        assert children[0]["dar"] == 0 and children[1]["data"]["value"] == "1"
+        await wait_value("DLT698_40000300", "1")
+        assert (await operate("set", "FFFE0201", "9"))["dar"] == 0
+        await wait_value("element", "9")
+        assert server.snapshots["array"]["last_good"]["value"][0]["value"] == "9"
+        assert (await operate("action", "FFFF0200", "99"))["dar"] == 4
+        assert (await operate("action", "FFFF0100", "99", "UInt8"))["dar"] == 7
+        action = await operate("action", "FFFF0100", "99")
+        assert action["dar"] == 0 and action["data"]["value"] == "99"
+        assert target.real_value == 99
+        assert "ACTION" in target.change_history[-1].detail
+        assert (await client.read(["FFFF0200"]))[0]["data"]["value"] == "99"
+        # A delayed SET notification must not replay a stale value over an ACTION.
+        server._on_write(oad("FFFF0200"), to_native(Data(type="UInt16", value="42")))
+        assert target.real_value == 99
+        assert len(target.change_history) == 2
+    finally:
+        await client.stop()
+        await server.stop()
 
 
 @pytest.mark.parametrize("conn", [0, 1, 2, 3])

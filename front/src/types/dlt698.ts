@@ -59,6 +59,8 @@ export interface Dlt698Point {
   scaler: number;
   standard: boolean;
   writable: boolean;
+  standard_writable?: boolean;
+  action_omd?: string;
   initial_value: Dlt698Data;
   last_good?: Dlt698Data;
   last_good_at?: string;

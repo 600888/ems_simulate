@@ -366,7 +366,7 @@
     <Dlt698PointDialog
       v-model="showPoint"
       :point="editingPoint"
-      :role="role"
+      :role="roleValue"
       :busy="busy"
       :loading="busyKind === 'point-save'"
       :save-error="pointError"
@@ -502,7 +502,10 @@
         ><el-form-item label="Data"
           ><Dlt698DataEditor
             v-model="operationData"
-            :locked="operationService !== 'action' && operationPoint?.standard"
+            :locked="
+              operationService === 'local_values' ||
+              (operationService === 'set' && operationPoint?.standard)
+            "
             @valid="operationValid = $event" /></el-form-item
       ></el-form>
       <el-alert
@@ -1003,7 +1006,9 @@ async function savePoint(point: Dlt698Point) {
         !props.preview &&
         editingPoint.value &&
         editingPoint.value.oad === saved.oad &&
-        editingPoint.value.data_type === saved.data_type
+        editingPoint.value.data_type === saved.data_type &&
+        editingPoint.value.writable === saved.writable &&
+        editingPoint.value.action_omd === saved.action_omd
       )
         saved = { ...editingPoint.value, ...saved };
       if (

@@ -5,6 +5,7 @@
       row-key="code"
       border
       stripe
+      @filter-change="handleFilterChange"
       @selection-change="emit('selection', $event)"
     >
       <el-table-column type="expand" width="42">
@@ -117,8 +118,25 @@
       <el-table-column
         prop="data_type"
         :label="l('Data 类型', 'Data type')"
-        width="100"
+        width="128"
       />
+      <el-table-column
+        v-if="role === 'server'"
+        :key="deviceName"
+        label="SET / ACTION"
+        column-key="access"
+        :filters="accessFilters"
+        width="150"
+      >
+        <template #default="{ row }">
+          <el-tag size="small" :type="row.writable ? 'success' : 'info'">
+            {{ accessLabels[accessOf(row)] }}
+          </el-tag>
+          <div v-if="row.action_omd">
+            <code>{{ row.action_omd }}</code>
+          </div>
+        </template>
+      </el-table-column>
       <el-table-column
         :label="l('原始值', 'Raw value')"
         min-width="155"
@@ -165,6 +183,13 @@
             @click="emit('read', row)"
             >{{ l("读取", "Read") }}</el-button
           ><el-button
+            v-else
+            link
+            type="primary"
+            :disabled="!can('local_values') || busy"
+            @click="emit('local-edit', row)"
+            >{{ l("改值", "Set value") }}</el-button
+          ><el-button
             link
             type="primary"
             :disabled="!can('points') && !preview"
@@ -187,24 +212,26 @@
       <template #empty
         ><el-empty
           :description="
-            l(
-              '暂无测点，请添加测点或从标准目录选择',
-              'No points. Add a point or select from the standard catalog.',
-            )
+            selectedAccess.length
+              ? l('没有符合筛选条件的测点', 'No matching points')
+              : l(
+                  '暂无测点，请添加测点或从标准目录选择',
+                  'No points. Add a point or select from the standard catalog.',
+                )
           "
           :image-size="70"
       /></template>
     </el-table>
     <div class="pagination">
       <span
-        >{{ l("共", "Total") }} {{ points.length }}
+        >{{ l("共", "Total") }} {{ filteredPoints.length }}
         {{ l("个测点", "points") }}</span
       ><el-pagination
         v-model:current-page="page"
         v-model:page-size="size"
         :page-sizes="[10, 20, 50]"
         layout="sizes, prev, pager, next"
-        :total="points.length"
+        :total="filteredPoints.length"
       />
     </div>
   </div>
@@ -252,8 +279,34 @@ const l = useDlt698Text(),
   page = ref(1),
   size = ref(10),
   active = reactive<Record<string, string>>({});
+
+function accessOf(point: Dlt698Point) {
+  if (point.oad.slice(6) !== "00") return "inherited";
+  return point.writable ? "writable" : "readOnly";
+}
+const accessLabels = computed(() => ({
+  readOnly: l("只读", "Read only"),
+  writable: l("可写", "Writable"),
+  inherited: l("继承属性", "Inherited"),
+}));
+const accessFilters = computed(() =>
+  Object.entries(accessLabels.value).map(([value, text]) => ({ text, value })),
+);
+const selectedAccess = ref<string[]>([]);
+function handleFilterChange({ access = [] }: Record<string, string[]>) {
+  selectedAccess.value = access;
+  page.value = 1;
+}
+watch([() => props.deviceName, () => props.role], () => handleFilterChange({}));
+const filteredPoints = computed(() =>
+  selectedAccess.value.length
+    ? props.points.filter((point) =>
+        selectedAccess.value.includes(accessOf(point)),
+      )
+    : props.points,
+);
 watch(
-  () => props.points,
+  filteredPoints,
   (points) => {
     points.forEach((p) => {
       active[p.code] ||= "configControl";
@@ -266,7 +319,10 @@ watch(
   { immediate: true },
 );
 const pageRows = computed(() =>
-  props.points.slice((page.value - 1) * size.value, page.value * size.value),
+  filteredPoints.value.slice(
+    (page.value - 1) * size.value,
+    page.value * size.value,
+  ),
 );
 function displayData(point: Dlt698Point) {
   return (

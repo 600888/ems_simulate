@@ -115,7 +115,7 @@ class Dlt698Handler(ProtocolHandler):
         }
         for feature in features.values():
             if not feature["supported"]:
-                feature["reason"] = "当前适配器使用 dlt698 1.0 托管 API，尚未接入此扩展能力"
+                feature["reason"] = "当前 DL/T 698 角色不提供此操作"
         return {
             "available": True,
             "state": runtime.state,

@@ -7,6 +7,7 @@ import type {
   Dlt698Role,
 } from "@/types/dlt698";
 import { DLT698_DATA_TYPES } from "@/types/dlt698";
+import { formatBeijingDateTime } from "./beijingTime";
 import { CONN_TYPE } from "@/constants/protocol";
 
 export function dlt698RoleForConnection(connType: number): Dlt698Role {
@@ -169,8 +170,23 @@ export function engineeringText(
   }
   return (negative ? "-" : "") + digits;
 }
+export function isDlt698DateTime(type: Dlt698Data["type"]) {
+  return type === "DateTime" || type === "DateTimeS";
+}
+
 export function dataText(data: Dlt698Data | undefined): string {
   if (!data) return "—";
+  if (isDlt698DateTime(data.type) && typeof data.value === "string") {
+    // Only the protocol's offset-free date-time values are interpreted as UTC.
+    const raw = data.value;
+    const timestamp = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(
+      raw,
+    )
+      ? raw.replace(" ", "T") + "Z"
+      : raw;
+    const label = formatBeijingDateTime(timestamp, false);
+    return label === "—" ? raw : label;
+  }
   return Array.isArray(data.value)
     ? `${data.type} [${data.value.length}]`
     : data.value === null

@@ -66,8 +66,6 @@ class Dlt698Service:
     def save_points(cls, channel_id: int, points: list[Point], original_code: str | None = None):
         config = cls.config(channel_id)
         normalized = [standard_definition(point, config) for point in points]
-        if config.role == "server" and any(point.writable for point in normalized):
-            raise ValueError("dlt698 1.0 托管服务端只支持只读属性；客户端仍可向对端发送 SET")
         codes = [point.code for point in normalized]
         if len(codes) != len(set(codes)):
             raise ValueError("导入批次存在重复测点编码")

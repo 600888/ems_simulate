@@ -133,6 +133,7 @@ class Point(Model):
     scaler: int = Field(0, ge=-12, le=12, strict=True)
     standard: bool = False
     writable: bool = False
+    action_omd: str | None = None
     initial_value: Data
     simulate_method: str = Field("Random", validation_alias=AliasChoices(*METHOD_HEADERS))
     min_value_limit: float = Field(0, allow_inf_nan=False)
@@ -140,6 +141,16 @@ class Point(Model):
 
     _oad = field_validator("oad")(address)
     _method = field_validator("simulate_method", mode="before")(parse_simulate_method)
+
+    @field_validator("action_omd")
+    @classmethod
+    def validate_action(cls, value):
+        if not value:
+            return None
+        value = address(value)
+        if value[4:6] == "00" or value[6:] != "00":
+            raise ValueError("ACTION 方法编号必须为 01–FF，模式必须为 00")
+        return value
 
     @model_validator(mode="after")
     def matching_type(self):

@@ -45,7 +45,10 @@
         />
       </div>
     </div>
-    <small>{{
+    <small v-if="dateTime">{{
+      l("北京时间（UTC+8）", "Beijing time (UTC+8)")
+    }}</small>
+    <small v-else>{{
       l(
         "原始值按精确 Data 保存；整数使用十进制字符串。",
         "Raw values retain typed Data; integers use decimal strings.",
@@ -58,8 +61,14 @@
       {"type":"UInt16","value":"2301"}</small
     >
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <details v-else-if="structured" class="data-preview">
-      <summary>{{ l("查看 Data 预览", "View Data preview") }}</summary>
+    <details v-else-if="structured || dateTime" class="data-preview">
+      <summary>
+        {{
+          dateTime
+            ? l("查看协议原值（UTC）", "View raw value (UTC)")
+            : l("查看 Data 预览", "View Data preview")
+        }}
+      </summary>
       <pre>{{ JSON.stringify(parsed, null, 2) }}</pre>
     </details>
     <pre v-else>{{ JSON.stringify(parsed, null, 2) }}</pre>
@@ -72,7 +81,8 @@ import {
   type Dlt698Data,
   type Dlt698DataType,
 } from "@/types/dlt698";
-import { parseData } from "@/utils/dlt698";
+import { dataText, isDlt698DateTime, parseData } from "@/utils/dlt698";
+import { beijingTimestampMillis } from "@/utils/beijingTime";
 import { useDlt698Text } from "@/composables/useDlt698Text";
 const props = defineProps<{
   modelValue: Dlt698Data;
@@ -88,32 +98,37 @@ const l = useDlt698Text();
 const type = ref<Dlt698DataType>(props.modelValue.type);
 const text = ref("");
 const complex = computed(() => ["Array", "Structure"].includes(type.value));
-const placeholder = computed(() =>
-  complex.value
-    ? '[{"type":"UInt16","value":"2301"}]'
-    : type.value.startsWith("Date")
-      ? "2026-10-13T00:00:00"
-      : type.value === "Time"
-        ? "00:00:00"
-        : type.value === "OctetString"
-          ? "010203FF"
-          : "0",
-);
-const parsed = computed(() => {
-  try {
-    return parseData(type.value, text.value);
-  } catch {
-    return null;
-  }
+const dateTime = computed(() => isDlt698DateTime(type.value));
+const placeholder = computed(() => {
+  if (complex.value) return '[{"type":"UInt16","value":"2301"}]';
+  if (dateTime.value) return "2026-01-01 08:00:00";
+  if (type.value === "Date") return "2026-01-01";
+  if (type.value === "Time") return "00:00:00";
+  if (type.value === "OctetString") return "010203FF";
+  return "0";
 });
-const error = computed(() => {
+function parseInput() {
+  if (!dateTime.value) return parseData(type.value, text.value);
+  const local = text.value.replace(" ", "T");
+  // Validate the calendar before Date parsing can normalize an invalid day.
+  parseData(type.value, local);
+  const original = props.modelValue;
+  if (original.type === type.value && dataText(original) === text.value)
+    return original;
+  const utc = new Date(beijingTimestampMillis(local))
+    .toISOString()
+    .slice(0, 19);
+  return parseData(type.value, utc);
+}
+const result = computed(() => {
   try {
-    parseData(type.value, text.value);
-    return "";
+    return { data: parseInput(), error: "" };
   } catch (e) {
-    return String((e as Error).message);
+    return { data: null, error: String((e as Error).message) };
   }
 });
+const parsed = computed(() => result.value.data);
+const error = computed(() => result.value.error);
 function resetValue() {
   text.value = complex.value
     ? "[]"
@@ -129,11 +144,13 @@ watch(
   () => props.modelValue,
   (data) => {
     type.value = data.type;
-    text.value = Array.isArray(data.value)
-      ? JSON.stringify(data.value, null, 2)
-      : data.value === null
-        ? ""
-        : String(data.value);
+    text.value = dateTime.value
+      ? dataText(data)
+      : Array.isArray(data.value)
+        ? JSON.stringify(data.value, null, 2)
+        : data.value === null
+          ? ""
+          : String(data.value);
   },
   { immediate: true },
 );

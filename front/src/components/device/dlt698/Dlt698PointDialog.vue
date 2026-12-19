@@ -48,7 +48,10 @@
             ><el-input v-model="draft.name"
           /></el-form-item>
           <el-form-item :label="l('分类', 'Category')">
-            <el-select v-model="draft.category">
+            <el-select
+              v-model="draft.category"
+              @change="applyDefaultPermission"
+            >
               <el-option
                 v-for="category in categories"
                 :key="category.value"
@@ -62,26 +65,39 @@
               <div class="switch-line">
                 <el-switch
                   v-model="draft.writable"
-                  :disabled="draft.standard || role === 'server'"
+                  :disabled="permissionLocked"
                 /><span>{{
-                  draft.writable
-                    ? l("允许远端写入", "Remote writes enabled")
-                    : l("只读", "Read only")
+                  isElement
+                    ? l("继承完整属性权限", "Inherited from attribute")
+                    : draft.writable
+                      ? l("允许远端写入", "Remote writes enabled")
+                      : l("只读", "Read only")
                 }}</span>
               </div>
               <p class="field-hint">
-                {{
-                  l(
-                    role === "server"
-                      ? "当前服务端发布只读属性"
-                      : "实际写入权限由对端决定",
-                    role === "server"
-                      ? "The server publishes read-only attributes"
-                      : "The peer controls write permission",
-                  )
-                }}
+                {{ permissionHint }}
               </p>
             </div>
+          </el-form-item>
+          <el-form-item
+            v-if="role === 'server' && draft.writable && !isElement"
+            :label="l('ACTION 方法 OMD（可选）', 'ACTION OMD (optional)')"
+            class="action-method"
+          >
+            <el-input
+              v-model.trim="draft.action_omd"
+              maxlength="8"
+              clearable
+              :placeholder="l('例如 F0010100', 'e.g. F0010100')"
+            />
+            <p class="field-hint">
+              {{
+                l(
+                  "绑定后，ACTION 将同类型参数写入此点并返回新值。留空不启用。",
+                  "ACTION writes a matching typed argument and returns the new value. Leave blank to disable.",
+                )
+              }}
+            </p>
           </el-form-item>
         </div>
       </section>
@@ -127,6 +143,7 @@
           <el-form-item :label="l('元素索引', 'Element index')"
             ><el-input-number
               v-model="index"
+              @change="applyDefaultPermission"
               :min="0"
               :max="255"
               controls-position="right"
@@ -265,7 +282,7 @@ const blank = (): Dlt698Point => ({
   unit: "",
   scaler: 0,
   standard: false,
-  writable: false,
+  writable: props.role === "server",
   initial_value: { type: "UInt16", value: "0" },
 });
 const draft = ref(blank()),
@@ -275,6 +292,30 @@ const draft = ref(blank()),
   dataValid = ref(true),
   localError = ref("");
 const error = computed(() => props.saveError || localError.value);
+const isElement = computed(() => props.role === "server" && index.value > 0);
+const permissionLocked = computed(
+  () =>
+    isElement.value ||
+    (draft.value.standard &&
+      (props.role !== "server" || !draft.value.standard_writable)),
+);
+const permissionHint = computed(() => {
+  if (props.role !== "server")
+    return l("实际写入权限由对端决定", "The peer controls write permission");
+  if (isElement.value)
+    return l("请在索引 00 上配置 SET 权限", "Set permission on index 00");
+  if (permissionLocked.value)
+    return l("标准目录规定此属性只读", "Read-only in the standard catalog");
+  return l(
+    "参数设置点默认可写。修改权限或方法会重载服务端。",
+    "Parameters default to writable. Changing permissions or methods reloads the server.",
+  );
+});
+function applyDefaultPermission() {
+  if (props.role !== "server") return;
+  draft.value.writable =
+    !permissionLocked.value && draft.value.category === "parameter";
+}
 const categories = [
   { value: "energy", zh: "电能量", en: "Energy" },
   { value: "demand", zh: "最大需量", en: "Demand" },
@@ -317,8 +358,20 @@ function save() {
     );
     return;
   }
+  const action =
+    props.role === "server" && draft.value.writable
+      ? draft.value.action_omd?.trim().toUpperCase() || undefined
+      : undefined;
+  if (action && !/^[0-9A-F]{4}(?!00)[0-9A-F]{2}00$/.test(action)) {
+    localError.value = l(
+      "OMD 应为 8 位十六进制，方法编号 01–FF，模式 00",
+      "Use 8 hex digits with method 01–FF and mode 00",
+    );
+    return;
+  }
   emit("save", {
     ...draft.value,
+    action_omd: action,
     code: draft.value.code.trim(),
     name: draft.value.name.trim(),
     oad: oad.value,
@@ -380,6 +433,9 @@ h4 {
 }
 .address-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.action-method {
+  grid-column: 1 / -1;
 }
 .point-editor-form :deep(.el-form-item) {
   min-width: 0;

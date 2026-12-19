@@ -51,6 +51,7 @@ export const dlt698Api = {
       result: _result,
       last_good: _lastGood,
       last_good_at: _lastGoodAt,
+      standard_writable: _standardWritable,
       ...definition
     } = point;
     return request<Dlt698Point>(
