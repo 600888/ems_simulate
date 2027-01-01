@@ -73,6 +73,17 @@ def _native_value(point: BasePoint, value: Any) -> Any:
     return encode_iec104_value(value, asdu_type)
 
 
+def _sync_monitoring_point_to_native(monitored: BasePoint, native: c104.Point) -> None:
+    value = monitored.value if monitored.value is not None else 0
+    native.value = _native_value(monitored, value)
+    if (
+        supports_quality(monitored.frame_type)
+        and resolve_asdu_type(monitored) != "M_ME_ND_1"
+        and native.quality is not None
+    ):
+        native.quality = c104.Quality(value=encode_quality_for_c104(monitored.iec_quality, monitored.frame_type))
+
+
 def _point_location(point: BasePoint) -> tuple[int, int]:
     return int(point.rtu_addr or 1), int(point.address)
 
@@ -428,12 +439,20 @@ class IEC104ServerHandler(ServerHandler):
             common_address = int(point.rtu_addr) if point.rtu_addr else 1
 
             if frame_type in (0, 1):  # 遥测/遥信 → 监控点
-                self._server.add_monitoring_point(
+                native = self._server.add_monitoring_point(
                     io_address=point.address,
                     point_type=point_type,
                     report_ms=1000,  # 自动上报间隔 1 秒
                     common_address=common_address,
                 )
+                if native is None:
+                    if self._log:
+                        self._log.warning(
+                            f"添加监控点失败: code={point.code}, address={point.address}, "
+                            f"type={point_type}, common_address={common_address}"
+                        )
+                    continue
+                self._bind_monitoring_point(point, native)
             elif frame_type in (2, 3):  # 遥控/遥调 → 命令点
                 cmd_point = self._server.add_command_point(
                     io_address=point.address,
@@ -453,6 +472,22 @@ class IEC104ServerHandler(ServerHandler):
 
         # 注册命令接收回调（每次 add_points 时更新）
         self._server.set_on_command_callback(self._on_command_received)
+
+    def _bind_monitoring_point(self, monitored: BasePoint, native: c104.Point) -> None:
+        """初始化服务端原生监控点的值与品质，并在总召/读取/自动上报前同步最新状态。"""
+        _sync_monitoring_point_to_native(monitored, native)
+        monitored_ref = ref(monitored)
+
+        def before_read(point: c104.Point) -> None:
+            target = monitored_ref()
+            if target is None:
+                return
+            _sync_monitoring_point_to_native(target, point)
+
+        # The native binding checks argument names and evaluated annotations.
+        before_read.__annotations__ = get_type_hints(before_read)
+        native.on_before_read(callable=before_read)
+        native.on_before_auto_transmit(callable=before_read)
 
     def update_command_mode(self, point: BasePoint, mode: str) -> None:
         if self._server:
